@@ -1,4 +1,4 @@
-//! Runs ffmpeg, keeps the last minutes of its output in memory and turns them into files.
+//! Runs ffmpeg, keeps the last minutes of its output in temporary files and turns them into files.
 
 use crate::audio;
 use crate::edit::Edit;
@@ -8,7 +8,9 @@ use crate::settings::{Capture, Codec, Encoder, Settings};
 use crate::system::{self, ffmpeg, foreground_app, log, now, say};
 use serde::Serialize;
 use std::collections::VecDeque;
+use std::fs::{File, OpenOptions};
 use std::io::{self, BufReader, Read, Write};
+use std::os::windows::fs::{FileExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
@@ -16,8 +18,11 @@ use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::{self, sleep};
 use std::time::{Duration, Instant, SystemTime};
+use windows_sys::Win32::Storage::FileSystem::{
+	FILE_ATTRIBUTE_TEMPORARY, FILE_FLAG_DELETE_ON_CLOSE,
+};
 
-/// Seconds the video is stamped too early in memory; saving a clip takes it back.
+/// Seconds the video is stamped too early; saving a clip takes it back.
 /// Sound always arrives a bit late, and ffmpeg skips frames while it waits for sound to catch up.
 const HEAD_START: f64 = 0.3;
 
@@ -27,7 +32,56 @@ const SOUND_PID: u16 = 0x101;
 /// The stream's own index: program list, program and service names.
 const TABLE_PIDS: [u16; 3] = [0, 0x11, 0x1000];
 
-type Piece = Arc<Vec<u8>>;
+/// About a second of the stream.
+enum Bytes {
+	Memory(Vec<u8>),
+	/// Two minutes weigh 300 MB, so they wait outside the memory of Klips.
+	/// Windows deletes the file when it is closed, also when Klips crashes.
+	Disk(File, usize),
+}
+type Piece = Arc<Bytes>;
+
+impl Bytes {
+	/// Stays in memory when the disk is full.
+	fn stored(bytes: Vec<u8>) -> Self {
+		static NUMBER: AtomicU32 = AtomicU32::new(0);
+		let number = NUMBER.fetch_add(1, Ordering::Relaxed);
+		let name = format!("klips-{}-{number}.ts", std::process::id());
+		let file = OpenOptions::new()
+			.read(true)
+			.write(true)
+			.create(true)
+			.truncate(true)
+			.share_mode(0)
+			.attributes(FILE_ATTRIBUTE_TEMPORARY)
+			.custom_flags(FILE_FLAG_DELETE_ON_CLOSE)
+			.open(std::env::temp_dir().join(name));
+		match file.and_then(|mut f| f.write_all(&bytes).map(|()| f)) {
+			Ok(file) => Self::Disk(file, bytes.len()),
+			Err(_) => Self::Memory(bytes),
+		}
+	}
+
+	/// More than one clip can read the same piece at once.
+	fn copy_to(&self, out: &mut impl Write) -> io::Result<()> {
+		match self {
+			Self::Memory(bytes) => out.write_all(bytes),
+			Self::Disk(file, size) => {
+				let (mut part, mut at) = (vec![0; 1 << 16], 0);
+				while at < *size {
+					match file.seek_read(&mut part, at as u64)? {
+						0 => return Err(io::ErrorKind::UnexpectedEof.into()),
+						n => {
+							out.write_all(&part[..n])?;
+							at += n;
+						}
+					}
+				}
+				Ok(())
+			}
+		}
+	}
+}
 pub type Monitor = (u32, u32, u32);
 
 /// An MPEG-TS stream cut at keyframes, so a clip can start at any piece.
@@ -56,7 +110,7 @@ impl Ring {
 		}
 		if keyframe {
 			if let Some((at, piece)) = self.current.replace((now, Vec::new())) {
-				self.done.push_back((at, Arc::new(piece)));
+				self.done.push_back((at, Arc::new(Bytes::stored(piece))));
 			}
 			while self.done.len() > 1 && now - self.done[1].0 >= keep {
 				self.done.pop_front();
@@ -73,14 +127,14 @@ impl Ring {
 	/// The stream from the last keyframe at or before `from` until now.
 	fn since(&self, from: Instant) -> Option<Vec<Piece>> {
 		let (current_at, current) = self.current.as_ref()?;
-		let mut pieces = vec![Arc::new(self.tables.clone())];
+		let mut pieces = vec![Arc::new(Bytes::Memory(self.tables.clone()))];
 		let starts = self.done.iter().skip(1).map(|(at, _)| *at);
 		for ((_, piece), next) in self.done.iter().zip(starts.chain([*current_at])) {
 			if next > from {
 				pieces.push(piece.clone());
 			}
 		}
-		pieces.push(Arc::new(current.clone()));
+		pieces.push(Arc::new(Bytes::Memory(current.clone())));
 		Some(pieces)
 	}
 
@@ -437,7 +491,7 @@ impl Engine {
 		};
 		let sink = recording.sink.get_or_insert_with(|| {
 			let (sender, receiver) = mpsc::channel();
-			let _ = sender.send(Arc::new(ring.tables.clone()));
+			let _ = sender.send(Arc::new(Bytes::Memory(ring.tables.clone())));
 			let name = format!("{} recording {}.mp4", recording.app, now());
 			// Written so that even a power cut leaves a file that plays.
 			self.write(name, "+hybrid_fragmented", ring.hevc, receiver);
@@ -467,7 +521,7 @@ impl Engine {
 			if let Some(recording) = engine.recording.lock().unwrap().take() {
 				let ring = engine.ring.lock().unwrap();
 				if let (Some(sink), Some((_, rest))) = (recording.sink, &ring.current) {
-					let _ = sink.send(Arc::new(rest.clone()));
+					let _ = sink.send(Arc::new(Bytes::Memory(rest.clone())));
 				} else {
 					(engine.tell)(Event::Failed(
 						say(
@@ -551,7 +605,7 @@ impl Engine {
 					.stdin(Stdio::piped())
 					.spawn()?;
 				let mut input = child.stdin.take().unwrap();
-				let written = pieces.iter().try_for_each(|p| input.write_all(&p));
+				let written = pieces.iter().try_for_each(|p| p.copy_to(&mut input));
 				drop(input);
 				let status = child.wait()?;
 				written?;
@@ -864,12 +918,11 @@ mod tests {
 			ring.push(&packet(0x101, true), at(second), Duration::from_secs(30));
 		}
 		let packets = |from| {
-			ring.since(at(from))
-				.unwrap()
-				.iter()
-				.map(|p| p.len())
-				.sum::<usize>()
-				/ PACKET
+			let mut out = Vec::new();
+			for piece in ring.since(at(from)).unwrap() {
+				piece.copy_to(&mut out).unwrap();
+			}
+			out.len() / PACKET
 		};
 		// Seconds 69 to 99, two packets each, and one table.
 		assert_eq!(packets(0), 31 * 2 + 1);

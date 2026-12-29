@@ -790,7 +790,7 @@ function weights() {
 	const most = Math.max(...rows.map(r => r[1]));
 	return el('div.weigh', {},
 		...rows.map(([name, bytes, real]) => el('div', {}, el('b', {}, name), el('i', { '--part': bytes / most, '--real': real && real < bytes ? real / bytes : 0 }), el('small', {}, real && real < bytes ? t('usually {0}', size(real)) : ''), el('strong', {}, t('up to {0}', size(bytes))))),
-		el('p', {}, t('An hour of recording takes up to {0}. While it waits for the key, Klips holds up to {1} in memory.', size(per(3600)), size(per(Math.max(...S.clips.map(c => c.seconds)))))));
+		el('p', {}, t('An hour of recording takes up to {0}. While it waits for the key, Klips keeps up to {1} in temporary files.', size(per(3600)), size(per(Math.max(...S.clips.map(c => c.seconds)))))));
 }
 
 function sections() {
@@ -809,7 +809,7 @@ function sections() {
 
 	return [
 		['clips', 'scissors', t('Clips'), [
-			toggle('clipping', t('Capture clips'), t('Keeps the last moments in memory, so you can save them after they happen.')),
+			toggle('clipping', t('Capture clips'), t('Keeps the last moments ready, so you can save them after they happen.')),
 			tiles(t('What to record'), S.capture, [
 				['game', t('The game'), t('Only its window. Without a game Klips waits.'), screenPicture(windows(true))],
 				['screen', t('The whole screen'), t('Everything you see, all the time.'), screenPicture(windows(false) + '<rect class="edge" x="2" y="2" width="116" height="66" rx="5"/>')],
