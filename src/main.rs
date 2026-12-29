@@ -538,8 +538,14 @@ fn answer(app: &Arc<App>, questions: mpsc::Receiver<Ask>) {
 			Ask::Link { name, title } => with_file(app, file(&name), |f| {
 				let (app, f, settings) = (app.clone(), f.to_path_buf(), settings.clone());
 				thread::spawn(move || {
-					let known = library::link(&name);
-					let made = known.map_or_else(|| link::create(&settings, &f, &title), Ok);
+					let made: Result<String, String> = library::link(&name).map_or_else(
+						|| {
+							let link = link::create(&settings, &f, &title)?;
+							library::set_link(&name, Some(link.clone()));
+							Ok(link)
+						},
+						Ok,
+					);
 					match made {
 						Ok(link) => {
 							let copied = system::copy_text(&link);
@@ -549,7 +555,6 @@ fn answer(app: &Arc<App>, questions: mpsc::Receiver<Ask>) {
 								&link
 							};
 							app.toast(text, true);
-							library::set_link(&name, Some(link));
 							app.show_files();
 						}
 						Err(e) => {

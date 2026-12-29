@@ -11,6 +11,9 @@ use std::process::Stdio;
 /// shortcut: Cloudflare takes 100 MB in one request, send in parts when longer clips need links.
 const BIGGEST: u64 = 95_000_000;
 
+/// How long a link works, in milliseconds. The server decides with DAYS in `server/wrangler.jsonc`.
+pub const LINK_LIFE: u64 = 3 * 24 * 60 * 60 * 1000;
+
 pub fn create(settings: &Settings, file: &Path, title: &str) -> Result<String, String> {
 	let size = fs::metadata(file).map_err(|e| e.to_string())?.len();
 	if size > BIGGEST {

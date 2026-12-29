@@ -9,11 +9,15 @@ async function allowed(request, env) {
 	const [given, right] = await Promise.all([hash(request.headers.get('authorization') ?? ''), hash(`Bearer ${env.KEY}`)]);
 	return !!env.KEY && crypto.subtle.timingSafeEqual(given, right);
 }
-async function stored(env) {
+const old = (file, env) => Date.now() - file.uploaded > env.DAYS * 864e5;
+/** Removes what is too old and says how many bytes are left. */
+async function tidy(env) {
 	let bytes = 0, cursor;
 	do {
 		const page = await env.CLIPS.list({ cursor });
-		for (const file of page.objects) bytes += file.size;
+		const gone = page.objects.filter(file => old(file, env));
+		if (gone.length) await env.CLIPS.delete(gone.map(file => file.key));
+		for (const file of page.objects) if (!gone.includes(file)) bytes += file.size;
 		cursor = page.truncated ? page.cursor : undefined;
 	} while (cursor);
 	return bytes;
@@ -23,7 +27,7 @@ const number = (request, name) => Math.min(8192, Math.max(1, Number.parseInt(req
 async function add(request, env, url) {
 	const size = Number(request.headers.get('content-length'));
 	if (!size || !request.body) return text(411, 'The size is missing.');
-	if (await stored(env) + size > env.LIMIT_GB * 1e9) return text(507, 'The server is full. Remove some links first.');
+	if (await tidy(env) + size > env.LIMIT_GB * 1e9) return text(507, 'The server is full. Remove some links first.');
 	const id = [...crypto.getRandomValues(new Uint8Array(12))].map(n => 'abcdefghijkmnpqrstuvwxyz23456789'[n % 32]).join('');
 	const title = (request.headers.get('x-title') ?? 'Clip').slice(0, 600);
 	await env.CLIPS.put(`${id}.mp4`, request.body, { customMetadata: { title, width: `${number(request, 'x-width')}`, height: `${number(request, 'x-height')}` } });
@@ -31,7 +35,7 @@ async function add(request, env, url) {
 }
 async function show(env, url, id) {
 	const file = await env.CLIPS.head(`${id}.mp4`);
-	if (!file) return text(404, 'This clip is gone.');
+	if (!file || old(file, env)) return text(404, 'This clip is gone. Links work for a few days.');
 	let { title, width, height } = file.customMetadata;
 	try { title = decodeURIComponent(title); } catch {}
 	title = safe(title);
@@ -67,7 +71,7 @@ async function send(request, env, key, type) {
 	const range = request.headers.has('range');
 	const file = await env.CLIPS.get(key, { range: request.headers, onlyIf: request.headers }).catch(() => undefined);
 	if (file === undefined) return text(416, 'There is no such part.');
-	if (!file) return text(404, 'This clip is gone.');
+	if (!file || old(file, env)) return text(404, 'This clip is gone.');
 	const headers = new Headers({ 'content-type': TYPES[type], 'accept-ranges': 'bytes', etag: file.httpEtag, 'cache-control': 'public, max-age=3600', 'x-content-type-options': 'nosniff' });
 	if (!file.body) return new Response(null, { status: 304, headers });
 	if (range && file.range) {
@@ -81,6 +85,7 @@ async function send(request, env, key, type) {
 }
 
 export default {
+	scheduled: (_, env) => tidy(env),
 	async fetch(request, env) {
 		const url = new URL(request.url), { method } = request;
 		const [, id, type] = /^\/([a-z2-9]{12})(?:\.(mp4|jpg))?$/.exec(url.pathname) ?? [];

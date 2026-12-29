@@ -1,5 +1,6 @@
 //! The clips on disk: list, film strips, rename, delete and the storage limit.
 
+use crate::link::LINK_LIFE;
 use crate::settings::Settings;
 use crate::system::{self, ffmpeg, log, say};
 use serde::{Deserialize, Serialize};
@@ -44,15 +45,23 @@ struct About {
 	/// Where a copy of it can be watched.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	link: Option<String>,
+	/// Milliseconds since 1970.
+	#[serde(default)]
+	link_until: u64,
 }
 
 impl Notes {
 	fn about(&self, name: &str) -> About {
-		self.files.get(name).cloned().unwrap_or_else(|| About {
+		let mut about = self.files.get(name).cloned().unwrap_or_else(|| About {
 			game: game_in(name).unwrap_or_default().to_string(),
 			recording: kind(name) == Some("recording"),
 			link: None,
-		})
+			link_until: 0,
+		});
+		if about.link_until < now() {
+			about.link = None;
+		}
+		about
 	}
 
 	fn in_album(&self, name: &str) -> bool {
@@ -117,10 +126,16 @@ pub fn link(name: &str) -> Option<String> {
 	notes().ok()?.about(name).link
 }
 
+fn now() -> u64 {
+	let since = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+	since.map_or(0, |t| t.as_millis() as u64)
+}
+
 pub fn set_link(name: &str, link: Option<String>) {
 	log_problem(change_notes(|notes| {
 		let about = About {
 			link,
+			link_until: now() + LINK_LIFE,
 			..notes.about(name)
 		};
 		notes.files.insert(name.into(), about);
@@ -143,6 +158,7 @@ pub struct Item {
 	/// Empty when nobody knows.
 	game: String,
 	link: Option<String>,
+	link_until: u64,
 	#[serde(skip)]
 	in_album: bool,
 	size: u64,
@@ -206,6 +222,7 @@ pub fn list(settings: &Settings) -> Vec<Item> {
 				in_album: notes.in_album(&name) || about.link.is_some(),
 				game: about.game,
 				link: about.link,
+				link_until: about.link_until,
 				size: meta.len(),
 				details: details.and_then(|d| serde_json::from_slice(&d).ok()),
 				modified,
@@ -437,11 +454,28 @@ mod tests {
 			kind: kind(name).unwrap(),
 			game: String::new(),
 			link: None,
+			link_until: 0,
 			in_album: false,
 			size,
 			modified: 0,
 			details: None,
 		}
+	}
+
+	#[test]
+	fn old_links_are_forgotten() {
+		let mut notes = Notes::default();
+		for (name, link_until) in [("a.mp4", now() + 60_000), ("b.mp4", now() - 1)] {
+			let link = Some("https://x/y".into());
+			let about = About {
+				link,
+				link_until,
+				..notes.about(name)
+			};
+			notes.files.insert(name.into(), about);
+		}
+		assert!(notes.about("a.mp4").link.is_some());
+		assert!(notes.about("b.mp4").link.is_none());
 	}
 
 	#[test]

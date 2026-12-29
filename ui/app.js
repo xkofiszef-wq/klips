@@ -193,7 +193,7 @@ function clipMenu(file, x, y) {
 	openMenu(x, y, [
 		[shot ? 'library' : 'scissors', t(shot ? 'Open' : 'Play and edit'), () => openPlayer(file)],
 		['copy', t('Copy file'), () => ask('copy', { name: file.name })],
-		!shot && ['link', t(file.link ? 'Copy link' : 'Create link'), () => makeLink(file)],
+		!shot && ['link', file.link ? t('Copy link ({0} h left)', Math.max(0, Math.floor((file.link_until - Date.now()) / 36e5))) : t('Create link'), () => makeLink(file)],
 		!!file.link && ['x', t('Delete link'), () => ask('unlink', { name: file.name })],
 		null,
 		['albums', t('Add to album'), () => albumMenu(file, x, y), { stay: true, into: true }],
@@ -258,7 +258,7 @@ function makeLink(file) {
 	if (localStorage.linksKnown || file.link) return go();
 	const box = el('dialog', { onclose: () => box.remove() },
 		el('h2', {}, t('Create link')),
-		el('p', {}, t('Klips sends a copy of this clip to the Klips server. Anyone with the link can watch it.')),
+		el('p', {}, t('Klips sends a copy of this clip to the Klips server. Anyone with the link can watch it for 3 days.')),
 		el('div', {}, el('button.act', { onclick: () => box.close() }, t('Cancel')), el('button.act.main', { onclick: () => { box.close(); go(); } }, icon('link'), t('Create link'))));
 	document.body.append(box);
 	box.showModal();
