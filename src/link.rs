@@ -19,7 +19,7 @@ const BIGGEST: u64 = 95_000_000;
 /// The page in `server/`. Tests build Klips with another one in KLIPS_SERVER.
 const SERVER: &str = match option_env!("KLIPS_SERVER") {
 	Some(address) => address,
-	None => "",
+	None => "https://klips.klips-gg.workers.dev",
 };
 
 /// How long a link works, in milliseconds. The server decides with DAYS in `server/wrangler.jsonc`.

@@ -1,5 +1,7 @@
 {
 	"name": "klips",
+	// Only this account, never the one of AIO PvP.
+	"account_id": "5428cb534e687636c7f2997dd1f8e64e",
 	"main": "src/index.js",
 	"compatibility_date": "2026-12-01",
 	"r2_buckets": [{ "binding": "CLIPS", "bucket_name": "klips" }],
