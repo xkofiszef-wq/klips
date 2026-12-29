@@ -55,7 +55,7 @@ p { text-wrap: pretty; max-width: 62ch; }
 .bar { position: sticky; top: 0; z-index: 2; background: var(--deck); color: var(--deck-ink); }
 .bar .wide { display: flex; align-items: center; gap: var(--s4); height: 56px; }
 .mark { display: inline-flex; align-items: center; gap: var(--s1); font-weight: 700; font-stretch: 118%; font-size: 20px; text-decoration: none; }
-.mark svg { width: 22px; fill: none; stroke: var(--accent); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.mark img { width: 24px; height: 24px; }
 nav { display: flex; gap: var(--s3); margin-right: auto; }
 nav a, .bar button { display: inline-flex; align-items: center; height: 44px; font-size: 16px; color: var(--deck-soft); text-decoration: none; }
 nav a:hover, .bar button:hover { color: var(--deck-ink); }

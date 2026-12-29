@@ -86,7 +86,7 @@ ${head}
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/style.css">
 <body class="clip">
-<header class="bar"><div class="wide"><a class="mark" href="/"><svg viewBox="30 24 200 208" aria-hidden="true" style="fill:currentColor;stroke:none"><rect x="54" y="50" width="44" height="156" rx="8"/><path d="M198 60 126 128l72 68" style="fill:none;stroke:currentColor;stroke-width:44;stroke-linecap:round;stroke-linejoin:round"/></svg>Klips</a></div></header>
+<header class="bar"><div class="wide"><a class="mark" href="/"><img src="/icon.svg" alt="" width="24" height="24">Klips</a></div></header>
 ${body}
 </body>
 </html>`, { status, headers: HEADERS });
