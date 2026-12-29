@@ -215,6 +215,7 @@ fn works(encoder: &str) -> bool {
 struct Plan {
 	args: Vec<String>,
 	mic: bool,
+	separate: bool,
 	hevc: bool,
 	/// Whose window it captures, otherwise the screen.
 	game: Option<Game>,
@@ -404,8 +405,8 @@ impl Engine {
 			.stdout(Stdio::piped())
 			.spawn()?;
 		let sound = child.stdin.take().unwrap();
-		let (engine, mic) = (self.clone(), plan.mic);
-		thread::spawn(move || audio::feed(engine, sound, started, mic));
+		let (engine, mic, separate) = (self.clone(), plan.mic, plan.separate);
+		thread::spawn(move || audio::feed(engine, sound, started, mic, separate));
 
 		{
 			let mut ring = self.ring.lock().unwrap();
@@ -685,8 +686,9 @@ impl Engine {
 
 	fn done(&self, result: io::Result<String>) {
 		log(&format!("{result:?}"));
-		if self.settings().save_sound {
-			system::beep(result.is_ok());
+		let settings = self.settings();
+		if settings.save_sound {
+			system::chime(result.is_ok(), !settings.sound_name.is_empty());
 		}
 		(self.tell)(match result {
 			Ok(name) => Event::Saved(name),
@@ -782,32 +784,42 @@ fn plan(
 		);
 	}
 
-	let mic = settings.mic;
+	let (mic, separate) = (settings.mic, settings.separate_tracks);
 	let video = format!("{video}[v]");
-	let mut sound = String::new();
+	// Everything together first, because most players only play the first track.
 	let mut maps = vec!["[v]", "[a]"];
+	let mut parts = vec!["pan=stereo|c0=c0|c1=c1".to_string()];
 	if mic {
 		let denoise = if settings.mic_denoise {
 			",afftdn=nr=20:nf=-35"
 		} else {
 			""
 		};
-		sound += &format!(
-			"[0:a]asplit[x][y];[x]pan=stereo|c0=c0|c1=c1[pc];[y]pan=stereo|c0=c2|c1=c3{denoise}[mic]"
-		);
-		if settings.separate_tracks {
-			sound += ";[pc]asplit[pc1][pc2];[mic]asplit[mic1][mic2];[pc1][mic1]amix=inputs=2:normalize=0[a]";
-			maps.extend(["[pc2]", "[mic2]"]);
+		parts.push(format!("pan=stereo|c0=c2|c1=c3{denoise}"));
+	}
+	if separate {
+		let first = 2 * parts.len();
+		parts.push(format!("pan=stereo|c0=c{first}|c1=c{}", first + 1));
+	}
+	let n = parts.len();
+	let names = |letter: &str| (0..n).map(|i| format!("[{letter}{i}]")).collect::<String>();
+	let mut sound = format!("[0:a]asplit={n}{};", names("i"));
+	for (i, part) in parts.iter().enumerate() {
+		let split = if separate {
+			format!(",asplit[m{i}][t{i}]")
 		} else {
-			sound += ";[pc][mic]amix=inputs=2:normalize=0[a]";
-		}
-	} else {
-		sound += "[0:a]anull[a]";
+			format!("[m{i}]")
+		};
+		sound += &format!("[i{i}]{part}{split};");
+	}
+	sound += &format!("{}amix=inputs={n}:normalize=0[a]", names("m"));
+	if separate {
+		maps.extend(&["[t0]", "[t1]", "[t2]"][..n]);
 	}
 
 	let mut args: Vec<String> = Vec::new();
 	let mut add = |more: &[&str]| args.extend(more.iter().map(|a| a.to_string()));
-	let layout = if mic { "4.0" } else { "stereo" };
+	let layout = ["stereo", "4.0", "5.1"][n - 1];
 	add(&[
 		"-f",
 		"f32le",
@@ -866,6 +878,7 @@ fn plan(
 	Plan {
 		args,
 		mic,
+		separate,
 		hevc: settings.codec == Codec::Hevc,
 		game,
 	}

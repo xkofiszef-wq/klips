@@ -1,6 +1,6 @@
 [package]
 name = "klips"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 
 [dependencies]
@@ -12,12 +12,16 @@ tray-icon = "0.29"
 wasapi = "0.29"
 wry = "0.58"
 
+[build-dependencies]
+winresource = "0.1"
+
 [dependencies.windows-sys]
 version = "0.61"
 features = [
 	"Win32_Foundation",
 	"Win32_Graphics_Dwm",
 	"Win32_Graphics_Gdi",
+	"Win32_Media_Audio",
 	"Win32_Security",
 	"Win32_Security_Cryptography",
 	"Win32_Storage_FileSystem",

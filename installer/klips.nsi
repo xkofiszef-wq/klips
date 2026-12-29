@@ -136,6 +136,7 @@ Section Uninstall
 		Delete "$LOCALAPPDATA\Klips\settings.json"
 		Delete "$LOCALAPPDATA\Klips\library.json"
 		Delete "$LOCALAPPDATA\Klips\link.key"
+		Delete "$LOCALAPPDATA\Klips\sound.wav"
 		Delete "$LOCALAPPDATA\Klips\klips.log"
 		RMDir /r "$LOCALAPPDATA\Klips\strips"
 		RMDir /r "$LOCALAPPDATA\Klips\webview"

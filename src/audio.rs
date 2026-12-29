@@ -1,10 +1,10 @@
-//! Records sound and hands it to ffmpeg as raw 48 kHz floats: computer left and right, then the microphone.
+//! Records sound and hands it to ffmpeg as raw 48 kHz floats: computer left and right, then the microphone, then Discord.
 
 use crate::recorder::Engine;
 use crate::settings::{PcSound, Settings};
-use crate::system::{app_name, log, processes};
+use crate::system::{Process, app_name, log, processes};
 use serde::Serialize;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io::Write;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -26,8 +26,9 @@ const USUAL_LATE: i64 = RATE * 20 / 1000;
 const MAX_EARLY: i64 = RATE * 60 / 1000;
 
 /// Programs that play every other program's sound again. Recording them too would make an echo.
-// shortcut: Windows can leave out only one program, so the first one found wins; mix per-app streams if someone runs two.
+// shortcut: Windows can leave out only one program, so the first one found wins, except with separate tracks.
 const REPEATERS: [&str; 2] = ["FxSound.exe", "SteelSeriesSonar.exe"];
+const DISCORD: [&str; 3] = ["Discord.exe", "DiscordPTB.exe", "DiscordCanary.exe"];
 
 #[derive(Clone, Debug, PartialEq)]
 enum From {
@@ -38,13 +39,21 @@ enum From {
 
 struct Source {
 	from: From,
+	/// Where its left side goes in every frame.
+	first: usize,
 	volume: f32,
 	stream: Option<(AudioClient, AudioCaptureClient)>,
 	queue: VecDeque<u8>,
 }
 
 /// Writes sound until ffmpeg closes the pipe. Sample 0 is the moment `started`.
-pub fn feed(engine: Arc<Engine>, mut out: impl Write, started: Instant, with_mic: bool) {
+pub fn feed(
+	engine: Arc<Engine>,
+	mut out: impl Write,
+	started: Instant,
+	with_mic: bool,
+	separate: bool,
+) {
 	init_com();
 	let mut sources: Vec<Source> = Vec::new();
 	let mut settings = engine.settings();
@@ -55,7 +64,7 @@ pub fn feed(engine: Arc<Engine>, mut out: impl Write, started: Instant, with_mic
 		if fresh != settings || checked.is_none_or(|at| at.elapsed() > Duration::from_secs(2)) {
 			checked = Some(Instant::now());
 			settings = fresh;
-			update(&mut sources, &settings, with_mic, &engine);
+			update(&mut sources, &settings, with_mic, separate, &engine);
 		}
 
 		let elapsed = started.elapsed();
@@ -81,7 +90,7 @@ pub fn feed(engine: Arc<Engine>, mut out: impl Write, started: Instant, with_mic
 			.min()
 			.unwrap_or_else(|| correction(sent, elapsed).max(0));
 
-		let channels = if with_mic { 4 } else { 2 };
+		let channels = 2 + 2 * with_mic as usize + 2 * separate as usize;
 		let mut mix = vec![0f32; frames as usize * channels];
 		for source in &mut sources {
 			let is_mic = matches!(source.from, From::Mic(_));
@@ -94,7 +103,7 @@ pub fn feed(engine: Arc<Engine>, mut out: impl Write, started: Instant, with_mic
 			} else {
 				source.volume
 			};
-			let first = if is_mic { 2 } else { 0 };
+			let first = source.first;
 			let mut peak = 0f32;
 			for (frame, sample) in mix.chunks_exact_mut(channels).zip(bytes.as_chunks::<8>().0) {
 				let mut left = f32::from_le_bytes(sample[..4].try_into().unwrap());
@@ -142,15 +151,37 @@ fn may_talk(settings: &Settings) -> bool {
 }
 
 /// Opens what the settings ask for, keeps what is already open and drops the rest.
-fn update(sources: &mut Vec<Source>, settings: &Settings, with_mic: bool, engine: &Engine) {
-	let mut wanted: Vec<(From, f32)> = Vec::new();
+fn update(
+	sources: &mut Vec<Source>,
+	settings: &Settings,
+	with_mic: bool,
+	separate: bool,
+	engine: &Engine,
+) {
+	let mut wanted: Vec<(From, f32, usize)> = Vec::new();
+	let discord = DISCORD.iter().filter(|_| separate);
+	let discord = discord.filter_map(|exe| main_process(exe)).next();
+	let discord_first = if with_mic { 4 } else { 2 };
 	let volume = settings.pc_volume as f32 / 100.0;
 	match settings.pc_sound {
-		PcSound::All => wanted.push((From::AllBut(pid_to_skip()), volume)),
+		PcSound::All => match discord {
+			Some(discord) => {
+				wanted.push((From::App(discord), volume, discord_first));
+				let others = all_but_discord().into_iter();
+				wanted.extend(others.map(|pid| (From::App(pid), volume, 0)));
+			}
+			None => wanted.push((From::AllBut(pid_to_skip()), volume, 0)),
+		},
 		PcSound::Apps => {
 			for app in &settings.apps {
 				if let Some(pid) = main_process(&app.exe) {
-					wanted.push((From::App(pid), volume * app.volume as f32 / 100.0));
+					let first = if Some(pid) == discord {
+						discord_first
+					} else {
+						0
+					};
+					let volume = volume * app.volume as f32 / 100.0;
+					wanted.push((From::App(pid), volume, first));
 				}
 			}
 		}
@@ -158,17 +189,18 @@ fn update(sources: &mut Vec<Source>, settings: &Settings, with_mic: bool, engine
 	}
 	if with_mic {
 		let mic = From::Mic(settings.mic_device.clone());
-		wanted.push((mic, settings.mic_volume as f32 / 100.0));
+		wanted.push((mic, settings.mic_volume as f32 / 100.0, 2));
 	}
 
-	sources.retain(|s| wanted.iter().any(|(from, _)| *from == s.from));
+	sources.retain(|s| wanted.iter().any(|(from, ..)| *from == s.from));
 	let mut problem = None;
-	for (from, volume) in wanted {
+	for (from, volume, first) in wanted {
 		let source = match sources.iter_mut().position(|s| s.from == from) {
 			Some(i) => &mut sources[i],
 			None => {
 				sources.push(Source {
 					from,
+					first,
 					volume,
 					stream: None,
 					queue: VecDeque::new(),
@@ -250,6 +282,46 @@ fn pid_to_skip() -> u32 {
 		.unwrap_or_else(std::process::id)
 }
 
+/// Everything that makes sound except Discord, Klips and the repeaters, one by one.
+fn all_but_discord() -> Vec<u32> {
+	let all = processes();
+	let left_out = |exe: &str| {
+		let mut names = REPEATERS.iter().chain(&DISCORD);
+		names.any(|name| name.eq_ignore_ascii_case(exe))
+	};
+	let mut blocked: Vec<u32> = all
+		.iter()
+		.filter(|(_, process)| left_out(&process.exe))
+		.map(|(pid, _)| *pid)
+		.collect();
+	blocked.push(std::process::id());
+	apart(&audible().unwrap_or_default(), &blocked, &all)
+}
+
+/// Capturing a program also captures everything it started. So a program that started a blocked one is left out,
+/// and so is one whose parent is captured already, or it would be heard twice.
+fn apart(audible: &[u32], blocked: &[u32], all: &HashMap<u32, Process>) -> Vec<u32> {
+	// Windows gives old numbers to new programs, so parents can go in a circle.
+	let parents = |pid: u32| {
+		std::iter::successors(Some(pid), |pid| all.get(pid).map(|p| p.parent))
+			.skip(1)
+			.take(16)
+			.collect::<Vec<_>>()
+	};
+	let mut kept: Vec<u32> = audible
+		.iter()
+		.copied()
+		.filter(|pid| all.contains_key(pid) && *pid != 0)
+		.filter(|pid| !blocked.contains(pid))
+		.filter(|pid| !blocked.iter().any(|b| parents(*b).contains(pid)))
+		.collect();
+	kept.sort();
+	kept.dedup();
+	let every = kept.clone();
+	kept.retain(|pid| !parents(*pid).iter().any(|p| p != pid && every.contains(p)));
+	kept
+}
+
 /// The process of a program that started its others, so that one capture covers them all.
 fn main_process(exe: &str) -> Option<u32> {
 	let all = processes();
@@ -285,27 +357,30 @@ pub fn microphones() -> Vec<Named> {
 	list().unwrap_or_default()
 }
 
+/// Processes that have a sound channel open right now.
+fn audible() -> Result<Vec<u32>, WasapiError> {
+	let mut found = Vec::new();
+	let devices = DeviceEnumerator::new()?.get_device_collection(Direction::Render)?;
+	for i in 0..devices.get_nbr_devices()? {
+		let manager = devices.get_device_at_index(i)?.get_iaudiosessionmanager()?;
+		let sessions = manager.get_audiosessionenumerator()?;
+		for j in 0..sessions.get_count()? {
+			found.extend(sessions.get_session(j)?.get_process_id());
+		}
+	}
+	Ok(found)
+}
+
 /// Programs that have a sound channel open right now.
 pub fn apps_with_sound() -> Vec<Named> {
 	init_com();
 	let mut found = BTreeMap::new();
 	let all = processes();
-	let mut look = || -> Result<(), WasapiError> {
-		let devices = DeviceEnumerator::new()?.get_device_collection(Direction::Render)?;
-		for i in 0..devices.get_nbr_devices()? {
-			let manager = devices.get_device_at_index(i)?.get_iaudiosessionmanager()?;
-			let sessions = manager.get_audiosessionenumerator()?;
-			for j in 0..sessions.get_count()? {
-				if let Ok(pid) = sessions.get_session(j)?.get_process_id()
-					&& let Some(process) = all.get(&pid)
-				{
-					found.insert(process.exe.clone(), pid);
-				}
-			}
+	for pid in audible().unwrap_or_default() {
+		if let Some(process) = all.get(&pid) {
+			found.insert(process.exe.clone(), pid);
 		}
-		Ok(())
-	};
-	let _ = look();
+	}
 	found
 		.into_iter()
 		.filter(|(exe, _)| exe.ends_with(".exe") && !REPEATERS.contains(&exe.as_str()))
@@ -320,6 +395,29 @@ pub fn apps_with_sound() -> Vec<Named> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn nothing_is_heard_twice_and_discord_stays_out() {
+		// 1 is the desktop. It started the game launcher 10, Discord 20 and Klips 30.
+		let all = [
+			(1, 0),
+			(10, 1),
+			(11, 10),
+			(20, 1),
+			(21, 20),
+			(30, 1),
+			(40, 41),
+			(41, 40),
+		];
+		let all = all.map(|(pid, parent)| {
+			let exe = String::new();
+			(pid, Process { parent, exe })
+		});
+		let all = HashMap::from(all);
+		let blocked = [20, 21, 30];
+		assert_eq!(apart(&[1, 10, 11, 21, 30], &blocked, &all), [10]);
+		assert_eq!(apart(&[11, 11, 99, 0, 40], &blocked, &all), [11, 40]);
+	}
 
 	#[test]
 	fn sound_stays_on_the_clock() {

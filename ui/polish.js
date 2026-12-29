@@ -68,7 +68,7 @@ const POLISH = {
 	'Microphone volume': 'Głośność mikrofonu', 'Test': 'Test', 'Say something. The bar moves when Klips hears you.': 'Powiedz coś. Pasek rusza się, gdy Klips cię słyszy.', 'Works while Klips is recording.': 'Działa, gdy Klips nagrywa.',
 	'Reduce noise': 'Usuwanie szumu', 'Quiets fans and hum.': 'Ścisza wiatraki i buczenie.', 'Same sound in both ears': 'Ten sam dźwięk w obu uszach', 'For microphones that are heard on one side.': 'Dla mikrofonów słyszanych z jednej strony.',
 	'Push to talk': 'Naciśnij i mów', 'The microphone is only recorded while you hold this key.': 'Mikrofon nagrywa się tylko, gdy trzymasz ten klawisz.', 'Set a key to record the microphone only while you hold it.': 'Ustaw klawisz, a mikrofon nagra się tylko, gdy go trzymasz.', 'Remove push to talk': 'Usuń „Naciśnij i mów”',
-	'Separate tracks': 'Osobne ścieżki', 'Adds the computer and the microphone as tracks 2 and 3, for editing.': 'Dodaje komputer i mikrofon jako ścieżki 2 i 3, do montażu.',
+	'Separate tracks': 'Osobne ścieżki', 'For editing: 1 everything, 2 computer, 3 microphone, 4 Discord.': 'Do montażu: 1 wszystko, 2 komputer, 3 mikrofon, 4 Discord.', 'For editing: 1 everything, 2 computer, 3 Discord.': 'Do montażu: 1 wszystko, 2 komputer, 3 Discord.',
 	'Programs': 'Programy', 'Nothing plays sound right now. Start the game and come back here.': 'Teraz nic nie gra dźwięku. Włącz grę i wróć tutaj.', 'Looking for programs.': 'Szukam programów.', 'Record {0}': 'Nagrywaj: {0}',
 
 	'Storage': 'Miejsce', 'Folder': 'Folder', 'Change': 'Zmień', 'Limit': 'Limit', 'Storage limit': 'Limit miejsca', 'No limit': 'Bez limitu',
@@ -79,6 +79,7 @@ const POLISH = {
 	'Corner': 'Róg ekranu', 'Click where notes should appear.': 'Kliknij, gdzie mają się pojawiać.', 'How long': 'Jak długo',
 	'Top left': 'Lewy górny', 'Top right': 'Prawy górny', 'Bottom left': 'Lewy dolny', 'Bottom right': 'Prawy dolny',
 	'Sound when a clip is saved': 'Dźwięk po zapisaniu klipu', 'So you know it worked without leaving the game.': 'Wiesz, że się udało, bez wychodzenia z gry.',
+	'The Windows sound': 'Dźwięk z Windows', 'Pick any sound or video. Klips plays its first 10 seconds.': 'Wybierz dowolny dźwięk albo film. Klips zagra jego pierwsze 10 sekund.', 'Back to the Windows sound': 'Wróć do dźwięku z Windows', 'Listen': 'Posłuchaj',
 	'Look': 'Wygląd', 'Colors': 'Kolory', 'Language': 'Język',
 	'Glowing gold': 'Świecące złoto', 'Bottle green': 'Butelkowa zieleń', 'Petrol lime': 'Petrol i limonka', 'Pool arcade': 'Basen i salon gier', 'Cherry ice': 'Wiśnia i lód',
 	'Accessibility': 'Dostępność', 'Text size': 'Wielkość tekstu', 'Higher contrast': 'Większy kontrast', 'Stronger lines and brighter small text.': 'Mocniejsze linie i wyraźniejszy mały tekst.',

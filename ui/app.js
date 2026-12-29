@@ -855,8 +855,8 @@ function sections() {
 				toggle('mic_denoise', t('Reduce noise'), t('Quiets fans and hum.'), '.sub'),
 				toggle('mic_mono', t('Same sound in both ears'), t('For microphones that are heard on one side.'), '.sub'),
 				row(t('Push to talk'), t(S.talk_key ? 'The microphone is only recorded while you hold this key.' : 'Set a key to record the microphone only while you hold it.'), [S.talk_key && el('button.plain', { 'data-tip': t('Remove'), 'aria-label': t('Remove push to talk'), onclick: () => pick({ talk_key: null }) }, icon('x')), keyButton(t('Push to talk'), S.talk_key, key => pick({ talk_key: key }), false)], '.sub'),
-				toggle('separate_tracks', t('Separate tracks'), t('Adds the computer and the microphone as tracks 2 and 3, for editing.'), '.sub'),
 			] : []),
+			toggle('separate_tracks', t('Separate tracks'), t(S.mic ? 'For editing: 1 everything, 2 computer, 3 microphone, 4 Discord.' : 'For editing: 1 everything, 2 computer, 3 Discord.')),
 		]],
 		['storage', 'drive', t('Storage'), [
 			el('div.row', {}, el('div', {}, el('b', {}, t('Folder')), el('small.path', {}, S.folder)), el('div', {}, el('button.act', { onclick: () => ask('open_folder') }, t('Open')), el('button.act', { onclick: () => ask('pick_folder') }, t('Change')))),
@@ -870,6 +870,11 @@ function sections() {
 			S.popup && row(t('Corner'), t('Click where notes should appear.'), cornerPicker(), '.sub'),
 			S.popup && row(t('How long'), '', choice(t('How long'), S.popup_seconds, [2, 4, 7, 12].map(s => [s, `${s} s`]), popup_seconds => pick({ popup_seconds })), '.sub'),
 			toggle('save_sound', t('Sound when a clip is saved'), t('So you know it worked without leaving the game.')),
+			S.save_sound && row(S.sound_name || t('The Windows sound'), t('Pick any sound or video. Klips plays its first 10 seconds.'), [
+				S.sound_name && square('x', t('Back to the Windows sound'), () => pick({ sound_name: '' })),
+				el('button.act', { onclick: () => ask('try_sound') }, t('Listen')),
+				el('button.act', { onclick: () => ask('pick_sound') }, t('Change')),
+			], '.sub'),
 		]],
 		['look', 'look', t('Look'), [
 			tiles(t('Colors'), S.theme, THEMES.map(([id, name, colors]) => [id, t(name), '', el('span.swatch', {}, colors.map(c => { const i = el('i'); i.style.background = c; return i; }))]), iris),

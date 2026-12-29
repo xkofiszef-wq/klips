@@ -66,6 +66,9 @@ enum Ask {
 	},
 	Devices,
 	PickFolder,
+	PickSound,
+	/// Plays the sound after saving.
+	TrySound,
 	OpenFolder,
 	Reveal {
 		name: String,
@@ -480,6 +483,42 @@ fn answer(app: &Arc<App>, questions: mpsc::Receiver<Ask>) {
 					}
 				});
 			}
+			Ask::PickSound => {
+				let app = app.clone();
+				thread::spawn(move || {
+					const KINDS: [&str; 11] = [
+						"mp3", "wav", "ogg", "opus", "m4a", "aac", "flac", "wma", "mp4", "webm",
+						"mkv",
+					];
+					let Some(file) = rfd::FileDialog::new()
+						.add_filter(say("Sounds and videos", "Dźwięki i filmy"), &KINDS)
+						.pick_file()
+					else {
+						return;
+					};
+					if let Err(e) = system::keep_sound(&file, &system::sound_file()) {
+						system::log(&format!("sound: {e}"));
+						app.toast(
+							say(
+								"Klips cannot play this file. Try another one.",
+								"Klips nie umie odtworzyć tego pliku. Spróbuj z innym.",
+							),
+							false,
+						);
+						return;
+					}
+					let name = file.file_stem().unwrap_or_default().to_string_lossy();
+					let settings = Settings {
+						sound_name: name.into_owned(),
+						..app.engine.settings()
+					};
+					app.ask(Ask::Set {
+						settings: Box::new(settings),
+					});
+					app.ask(Ask::TrySound);
+				});
+			}
+			Ask::TrySound => system::chime(true, !settings.sound_name.is_empty()),
 			Ask::OpenFolder => {
 				let _ = std::fs::create_dir_all(&settings.folder);
 				system::open(&settings.folder);
@@ -748,18 +787,7 @@ fn only_one() -> Option<isize> {
 	}
 }
 
-/// A record dot: red while capturing, grey while not.
-fn dot(live: bool) -> (Vec<u8>, u32, u32) {
-	let [r, g, b] = if live { [255, 90, 70] } else { [130, 130, 130] };
-	let pixels = (0..32 * 32).flat_map(|i| {
-		let (x, y) = ((i % 32) as f32 - 15.5, (i / 32) as f32 - 15.5);
-		let alpha = (14.0 - x.hypot(y)).clamp(0.0, 1.0) * 255.0;
-		[r, g, b, alpha as u8]
-	});
-	(pixels.collect(), 32, 32)
-}
-
+/// The icons are inside klips.exe, see build.rs: 1 in color, 2 in grey for when nothing is captured.
 fn tray_icon(live: bool) -> Icon {
-	let (pixels, width, height) = dot(live);
-	Icon::from_rgba(pixels, width, height).unwrap()
+	Icon::from_resource(if live { 1 } else { 2 }, None).unwrap()
 }

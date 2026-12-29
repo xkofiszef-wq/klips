@@ -1,7 +1,7 @@
 //! The window: a web page from inside the program, plus the clips it plays.
 
 use crate::settings::Settings;
-use crate::{App, Ask, dot, library, system};
+use crate::{App, Ask, library, system};
 use std::borrow::Cow;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
@@ -9,9 +9,9 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::thread;
-use tao::dpi::LogicalSize;
+use tao::dpi::{LogicalSize, PhysicalSize};
 use tao::event_loop::EventLoopWindowTarget;
-use tao::platform::windows::WindowExtWindows;
+use tao::platform::windows::{IconExtWindows, WindowBuilderExtWindows, WindowExtWindows};
 use tao::window::{Icon, WindowBuilder};
 use windows_sys::Win32::Graphics::Dwm::{DWMWA_CAPTION_COLOR, DwmSetWindowAttribute};
 use wry::http::{Request, Response, header};
@@ -35,13 +35,14 @@ impl Window {
 		app: Arc<App>,
 		settings: Settings,
 	) -> Result<Self, Box<dyn std::error::Error>> {
-		let (pixels, width, height) = dot(true);
+		let icon = |size| Icon::from_resource(1, Some(PhysicalSize::new(size, size)));
 		let window = WindowBuilder::new()
 			.with_title("Klips")
 			.with_inner_size(LogicalSize::new(1180, 780))
 			.with_min_inner_size(LogicalSize::new(860, 560))
 			.with_theme(Some(tao::window::Theme::Dark))
-			.with_window_icon(Some(Icon::from_rgba(pixels, width, height)?))
+			.with_window_icon(Some(icon(32)?))
+			.with_taskbar_icon(Some(icon(64)?))
 			.build(target)?;
 		let (r, g, b) = settings.theme.deck();
 		let mut context = WebContext::new(Some(system::data_folder().join("webview")));

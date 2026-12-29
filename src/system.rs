@@ -14,6 +14,7 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Gdi::*;
+use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_FILENAME, SND_NODEFAULT};
 use windows_sys::Win32::Storage::FileSystem::*;
 use windows_sys::Win32::System::Com::CoTaskMemFree;
 use windows_sys::Win32::System::DataExchange::*;
@@ -359,8 +360,39 @@ pub fn set_autostart(on: bool) -> bool {
 	reg.output().is_ok_and(|o| o.status.success())
 }
 
-pub fn beep(good: bool) {
-	unsafe { MessageBeep(if good { MB_OK } else { MB_ICONERROR }) };
+pub fn sound_file() -> PathBuf {
+	data_folder().join("sound.wav")
+}
+
+/// Copies the first 10 seconds of any sound or video as a wav, the only thing PlaySound takes.
+pub fn keep_sound(from: &Path, to: &Path) -> std::io::Result<()> {
+	let new = to.with_extension("tmp");
+	let status = ffmpeg()
+		.arg("-y")
+		.arg("-i")
+		.arg(from)
+		.args(["-map", "0:a:0", "-t", "10", "-c:a", "pcm_s16le"])
+		.args(["-ar", "48000", "-ac", "2", "-f", "wav"])
+		.arg(&new)
+		.status()?;
+	if !status.success() {
+		let _ = fs::remove_file(&new);
+		return Err(std::io::Error::other("no sound inside"));
+	}
+	// The old one may still be playing, and Windows keeps it open until then.
+	unsafe { PlaySoundW(null(), null_mut(), 0) };
+	fs::rename(new, to)
+}
+
+/// The sound after saving. Played by Klips itself, so it never gets into a recording.
+pub fn chime(good: bool, own: bool) {
+	let file = sound_file();
+	if good && own && file.is_file() {
+		let how = SND_FILENAME | SND_ASYNC | SND_NODEFAULT;
+		unsafe { PlaySoundW(wide(&file).as_ptr(), null_mut(), how) };
+	} else {
+		unsafe { MessageBeep(if good { MB_OK } else { MB_ICONERROR }) };
+	}
 }
 
 pub fn error_box(text: &str) {
@@ -373,12 +405,35 @@ mod tests {
 	use super::*;
 
 	#[test]
+	fn only_a_real_sound_replaces_the_old_one() {
+		let folder = std::env::temp_dir().join(format!("klips-sound-{}", std::process::id()));
+		fs::create_dir_all(&folder).unwrap();
+		let (from, to) = (folder.join("from.flac"), folder.join("sound.wav"));
+		let made = ffmpeg()
+			.args(["-f", "lavfi", "-i", "sine=duration=12", "-y"])
+			.arg(&from)
+			.status();
+		assert!(made.unwrap().success());
+		keep_sound(&from, &to).unwrap();
+		let size = to.metadata().unwrap().len();
+		assert!(
+			(1_920_000..1_921_000).contains(&size),
+			"10 s of wav: {size}"
+		);
+		fs::write(&from, "not a sound").unwrap();
+		assert!(keep_sound(&from, &to).is_err());
+		assert_eq!(to.metadata().unwrap().len(), size);
+		assert_eq!(fs::read_dir(&folder).unwrap().count(), 2);
+		fs::remove_dir_all(folder).unwrap();
+	}
+
+	#[test]
 	fn names_fit_in_a_file_name() {
 		assert_eq!(
 			clean_name("Tom: Raider™ \0junk").as_deref(),
 			Some("Tom Raider")
 		);
 		assert_eq!(clean_name(" ..\0"), None);
-		assert!(description(std::process::id()).is_none());
+		assert_eq!(description(std::process::id()).as_deref(), Some("Klips"));
 	}
 }
