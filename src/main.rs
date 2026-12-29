@@ -695,7 +695,7 @@ fn tick(app: &App) {
 	loop {
 		round += 1;
 		thread::sleep(Duration::from_millis(200));
-		if round % 5 == 0 {
+		if round.is_multiple_of(5) {
 			let settings = app.engine.settings();
 			let mut now_on = app.engine.game.lock().unwrap();
 			let game = watch.look(&settings, now_on.as_ref());
