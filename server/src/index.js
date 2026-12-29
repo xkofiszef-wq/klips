@@ -19,7 +19,8 @@ function person(request, env) {
 	// One home has a whole range of the long addresses.
 	return digest(`${env.KEY} ${address.includes(':') ? address.split(':').slice(0, 4).join(':') : address}`);
 }
-const old = (file, env) => Date.now() - file.uploaded > env.DAYS * 864e5;
+// Without DAYS nothing is old, so a lost setting never deletes clips.
+const old = (file, env) => env.DAYS > 0 && Date.now() - file.uploaded > env.DAYS * 864e5;
 /** Removes what is too old and says how many bytes are left, in total and from one person. */
 async function tidy(env, from) {
 	let all = 0, theirs = 0, cursor;
@@ -151,6 +152,7 @@ export default {
 		const url = new URL(request.url), { method } = request;
 		const [, id, type] = /^\/(?:games\/[a-z0-9-]+\/clips\/)?([a-z2-9]{12})(?:\.(mp4|jpg))?$/.exec(url.pathname) ?? [];
 		if (method === 'GET' || method === 'HEAD') {
+			if (env.MOVED) return Response.redirect(env.MOVED + url.pathname + url.search, 302);
 			if (!id) return url.pathname.startsWith('/games') ? Response.redirect(`${url.origin}/`, 302) : gone(speaksPolish(request));
 			return type ? send(request, env, `${id}.${type}`, type) : show(request, env, url, id);
 		}

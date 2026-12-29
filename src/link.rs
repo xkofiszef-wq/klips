@@ -19,7 +19,7 @@ const BIGGEST: u64 = 95_000_000;
 /// The page in `server/`. Tests build Klips with another one in KLIPS_SERVER.
 const SERVER: &str = match option_env!("KLIPS_SERVER") {
 	Some(address) => address,
-	None => "https://klips.klips-gg.workers.dev",
+	None => "https://klips-gg.pages.dev",
 };
 
 /// How long a link works, in milliseconds. The server decides with DAYS in `server/wrangler.jsonc`.
@@ -199,7 +199,7 @@ fn escape(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-	/// Run `wrangler dev --port 8799` in `server/` first, then set KLIPS_SERVER, KLIPS_DATA and KLIPS_CLIP.
+	/// Run `wrangler pages dev --port 8799` in `server/` first, then set KLIPS_SERVER, KLIPS_DATA and KLIPS_CLIP.
 	#[test]
 	#[ignore = "needs the server"]
 	fn a_link_comes_and_goes() {

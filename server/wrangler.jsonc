@@ -1,15 +1,11 @@
 {
-	"name": "klips",
-	// Only this account, never the one of AIO PvP.
-	"account_id": "5428cb534e687636c7f2997dd1f8e64e",
-	"main": "src/index.js",
+	// The page at klips-gg.pages.dev. Only the separate Cloudflare account, never the one of AIO PvP:
+	// CLOUDFLARE_ACCOUNT_ID=5428cb534e687636c7f2997dd1f8e64e wrangler pages deploy --branch main --profile klips
+	"name": "klips-gg",
+	"pages_build_output_dir": "./public",
 	"compatibility_date": "2026-12-01",
-	// The home page. Every other address goes to src/index.js.
-	"assets": { "directory": "./public" },
 	"r2_buckets": [{ "binding": "CLIPS", "bucket_name": "klips" }],
-	// The free plan of R2 ends at 10 GB. The secret KEY is any long random text: wrangler secret put KEY
-	// A link works for DAYS; LINK_LIFE in src/link.rs says the same.
-	"vars": { "LIMIT_GB": 9, "PERSON_GB": 2, "DAYS": 3 },
-	// Once a night, also when nobody sends anything.
-	"triggers": { "crons": ["0 4 * * *"] }
+	// The free plan of R2 ends at 10 GB. The secret KEY is any long random text: wrangler pages secret put KEY
+	// Text, because Pages drops numbers. A link works for DAYS; LINK_LIFE in src/link.rs says the same.
+	"vars": { "LIMIT_GB": "9", "PERSON_GB": "2", "DAYS": "3" }
 }

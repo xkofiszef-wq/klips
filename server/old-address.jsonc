@@ -1,0 +1,10 @@
+{
+	// klips.klips-gg.workers.dev: sends people to the new address and cleans old clips at night, which Pages cannot do.
+	"name": "klips",
+	"account_id": "5428cb534e687636c7f2997dd1f8e64e",
+	"main": "src/index.js",
+	"compatibility_date": "2026-12-01",
+	"r2_buckets": [{ "binding": "CLIPS", "bucket_name": "klips" }],
+	"vars": { "LIMIT_GB": "9", "PERSON_GB": "2", "DAYS": "3", "MOVED": "https://klips-gg.pages.dev" },
+	"triggers": { "crons": ["0 4 * * *"] }
+}
