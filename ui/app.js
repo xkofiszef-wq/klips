@@ -253,7 +253,8 @@ function makeLink(file) {
 	const go = () => {
 		localStorage.linksKnown = 1;
 		if (!file.link) toast({ text: t('Sending the clip'), good: true });
-		ask('link', { name: file.name, title: about(file).title });
+		const { title } = about(file);
+		ask('link', { name: file.name, title, game: title.startsWith(file.game) ? '' : file.game });
 	};
 	if (localStorage.linksKnown || file.link) return go();
 	const box = el('dialog', { onclose: () => box.remove() },
@@ -866,6 +867,7 @@ function sections() {
 			row(t('Links'), t('Your clips go to this server when you create a link.'), [
 				el('input.text', { value: S.link_server, placeholder: 'https://', 'aria-label': t('Address of the link server'), spellcheck: false, onchange: e => pick({ link_server: e.target.value }) }),
 				el('input.text', { type: 'password', value: S.link_key, placeholder: t('Key'), 'aria-label': t('Key of the link server'), autocomplete: 'off', onchange: e => pick({ link_key: e.target.value }) })]),
+			row(t('Your name'), t('Shown next to clips you share. Empty means no name.'), el('input.text', { value: S.link_name, maxLength: 32, 'aria-label': t('Your name'), spellcheck: false, onchange: e => pick({ link_name: e.target.value }) })),
 		]],
 		['notes', 'bell', t('Notes in the game'), [
 			toggle('popup', t('Show notes over the game'), t('When a game starts being recorded and when a clip is saved. They never appear in clips.')),

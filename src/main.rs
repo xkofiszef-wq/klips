@@ -100,6 +100,8 @@ enum Ask {
 	Link {
 		name: String,
 		title: String,
+		/// Empty when the title already says it.
+		game: String,
 	},
 	Unlink {
 		name: String,
@@ -535,12 +537,12 @@ fn answer(app: &Arc<App>, questions: mpsc::Receiver<Ask>) {
 					);
 				}
 			}),
-			Ask::Link { name, title } => with_file(app, file(&name), |f| {
+			Ask::Link { name, title, game } => with_file(app, file(&name), |f| {
 				let (app, f, settings) = (app.clone(), f.to_path_buf(), settings.clone());
 				thread::spawn(move || {
 					let made: Result<String, String> = library::link(&name).map_or_else(
 						|| {
-							let link = link::create(&settings, &f, &title)?;
+							let link = link::create(&settings, &f, &title, &game)?;
 							library::set_link(&name, Some(link.clone()));
 							Ok(link)
 						},

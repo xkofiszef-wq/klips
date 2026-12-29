@@ -160,6 +160,8 @@ pub struct Settings {
 	/// Where links to clips are made, see `server/`. Empty means no links.
 	pub link_server: String,
 	pub link_key: String,
+	/// The name people see next to a shared clip. Empty means none.
+	pub link_name: String,
 	/// Notes over the game.
 	pub popup: bool,
 	pub popup_corner: Corner,
@@ -219,6 +221,7 @@ impl Default for Settings {
 			not_games: Vec::new(),
 			link_server: String::new(),
 			link_key: String::new(),
+			link_name: String::new(),
 			popup: true,
 			popup_corner: Corner::TopRight,
 			popup_seconds: 4,
@@ -273,6 +276,7 @@ impl Settings {
 		self.link_server = if fine { server.into() } else { String::new() };
 		self.link_server.retain(|c| c.is_ascii_graphic());
 		self.link_key.retain(|c| c.is_ascii_graphic());
+		self.link_name = self.link_name.trim().chars().take(32).collect();
 		self
 	}
 

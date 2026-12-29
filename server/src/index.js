@@ -24,28 +24,48 @@ async function tidy(env) {
 }
 const number = (request, name) => Math.min(8192, Math.max(1, Number.parseInt(request.headers.get(name)) || 1));
 
+/** Short words from a header, kept with percent signs: R2 has room for 2 KB of notes. */
+function words(request, name, most) {
+	let given = request.headers.get(name) ?? '';
+	try { given = decodeURIComponent(given); } catch {}
+	return encodeURIComponent([...given.replace(/\s+/g, ' ').trim()].slice(0, most).join('').toWellFormed());
+}
+/** The card Discord shows: docs.discord.com/developers/link-previews/component-embeds */
+function card(link, title, about) {
+	const plain = words => words.replace(/[\\*_~`|>#\[\]()<@:-]/g, '\\$&');
+	const button = (label, url) => ({ type: 2, style: 5, label, url });
+	const component = {
+		type: 17, accent_color: 0xffc52e, components: [
+			{ type: 10, content: `**${plain(title)}**${about && `\n${plain(about)}`}` },
+			{ type: 12, items: [{ media: { url: `${link}.mp4` } }] },
+			{ type: 1, components: [button('Watch in browser', link), button('Download', `${link}.mp4?download`)] },
+		],
+	};
+	return JSON.stringify({ component }).replaceAll('<', '\\u003c');
+}
+
 async function add(request, env, url) {
 	const size = Number(request.headers.get('content-length'));
 	if (!size || !request.body) return text(411, 'The size is missing.');
 	if (await tidy(env) + size > env.LIMIT_GB * 1e9) return text(507, 'The server is full. Remove some links first.');
 	const id = [...crypto.getRandomValues(new Uint8Array(12))].map(n => 'abcdefghijkmnpqrstuvwxyz23456789'[n % 32]).join('');
-	const title = (request.headers.get('x-title') ?? 'Clip').slice(0, 600);
-	await env.CLIPS.put(`${id}.mp4`, request.body, { customMetadata: { title, width: `${number(request, 'x-width')}`, height: `${number(request, 'x-height')}` } });
+	await env.CLIPS.put(`${id}.mp4`, request.body, { customMetadata: { title: words(request, 'x-title', 80) || 'Clip', game: words(request, 'x-game', 40), player: words(request, 'x-player', 32), width: `${number(request, 'x-width')}`, height: `${number(request, 'x-height')}` } });
 	return text(201, `${url.origin}/${id}`);
 }
 async function show(env, url, id) {
 	const file = await env.CLIPS.head(`${id}.mp4`);
 	if (!file || old(file, env)) return text(404, 'This clip is gone. Links work for a few days.');
-	let { title, width, height } = file.customMetadata;
-	try { title = decodeURIComponent(title); } catch {}
-	title = safe(title);
-	const link = `${url.origin}/${id}`;
+	const { width, height } = file.customMetadata;
+	const [name, player, game] = ['title', 'player', 'game'].map(key => decodeURIComponent(file.customMetadata[key] ?? ''));
+	const link = `${url.origin}/${id}`, about = [player, game].filter(Boolean).join(' · '), title = safe(name);
 	return new Response(`<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width">
 <meta name="robots" content="noindex">
 <title>${title}</title>
+<script id="discord:component-embed" type="application/json">${card(link, name, about)}</script>
+<meta name="theme-color" content="#ffc52e">
 <meta property="og:type" content="video.other">
 <meta property="og:site_name" content="Klips">
 <meta property="og:title" content="${title}">
@@ -62,9 +82,12 @@ async function show(env, url, id) {
 body { margin: 0; min-height: 100vh; display: grid; place-content: center; gap: 14px; background: #15171b; color: #f4f5f7; font: 600 18px "Segoe UI", system-ui, sans-serif; }
 video { max-width: 100vw; max-height: 84vh; background: #000; }
 h1 { font-size: 20px; margin: 0 14px; }
+p { font-weight: 400; margin: -8px 14px 0; color: #b9bdc6; }
+a { color: #ffc52e; }
 </style>
 <video src="/${id}.mp4" poster="/${id}.jpg" controls autoplay muted playsinline></video>
 <h1>${title}</h1>
+<p>${about && `${safe(about)} · `}<a href="/${id}.mp4?download">Download</a></p>
 </html>`, { headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; media-src 'self'; img-src 'self'" } });
 }
 async function send(request, env, key, type) {
@@ -73,6 +96,7 @@ async function send(request, env, key, type) {
 	if (file === undefined) return text(416, 'There is no such part.');
 	if (!file || old(file, env)) return text(404, 'This clip is gone.');
 	const headers = new Headers({ 'content-type': TYPES[type], 'accept-ranges': 'bytes', etag: file.httpEtag, 'cache-control': 'public, max-age=3600', 'x-content-type-options': 'nosniff' });
+	if (new URL(request.url).search === '?download') headers.set('content-disposition', 'attachment; filename="klip.mp4"');
 	if (!file.body) return new Response(null, { status: 304, headers });
 	if (range && file.range) {
 		const { offset = 0, length = file.size - offset } = file.range;

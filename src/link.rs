@@ -14,7 +14,7 @@ const BIGGEST: u64 = 95_000_000;
 /// How long a link works, in milliseconds. The server decides with DAYS in `server/wrangler.jsonc`.
 pub const LINK_LIFE: u64 = 3 * 24 * 60 * 60 * 1000;
 
-pub fn create(settings: &Settings, file: &Path, title: &str) -> Result<String, String> {
+pub fn create(settings: &Settings, file: &Path, title: &str, game: &str) -> Result<String, String> {
 	let size = fs::metadata(file).map_err(|e| e.to_string())?.len();
 	if size > BIGGEST {
 		return Err(say(
@@ -24,9 +24,10 @@ pub fn create(settings: &Settings, file: &Path, title: &str) -> Result<String, S
 		.into());
 	}
 	let (width, height) = crate::library::probe(file).map_or((1280, 720), |d| (d.width, d.height));
-	let title = format!("X-Title: {}", escape(title));
 	let more = [
-		title,
+		format!("X-Title: {}", escape(title)),
+		format!("X-Game: {}", escape(game)),
+		format!("X-Player: {}", escape(&settings.link_name)),
 		format!("X-Width: {width}"),
 		format!("X-Height: {height}"),
 	];
