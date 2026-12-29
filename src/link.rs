@@ -7,14 +7,32 @@ use std::fs;
 use std::io::Write as _;
 use std::path::Path;
 use std::process::Stdio;
+use std::ptr::null_mut;
+use std::sync::Mutex;
+use windows_sys::Win32::Security::Cryptography::{
+	BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom,
+};
 
 /// shortcut: Cloudflare takes 100 MB in one request, send in parts when longer clips need links.
 const BIGGEST: u64 = 95_000_000;
+
+/// The page in `server/`. Tests build Klips with another one in KLIPS_SERVER.
+const SERVER: &str = match option_env!("KLIPS_SERVER") {
+	Some(address) => address,
+	None => "",
+};
 
 /// How long a link works, in milliseconds. The server decides with DAYS in `server/wrangler.jsonc`.
 pub const LINK_LIFE: u64 = 3 * 24 * 60 * 60 * 1000;
 
 pub fn create(settings: &Settings, file: &Path, title: &str, game: &str) -> Result<String, String> {
+	if SERVER.is_empty() {
+		return Err(say(
+			"Links start working when the Klips page is online.",
+			"Linki zadziałają, gdy strona Klipsa stanie w internecie.",
+		)
+		.into());
+	}
 	let size = fs::metadata(file).map_err(|e| e.to_string())?.len();
 	if size > BIGGEST {
 		return Err(say(
@@ -31,14 +49,8 @@ pub fn create(settings: &Settings, file: &Path, title: &str, game: &str) -> Resu
 		format!("X-Width: {width}"),
 		format!("X-Height: {height}"),
 	];
-	let link = ask(
-		settings,
-		"PUT",
-		&format!("{}/new", settings.link_server),
-		Some(file),
-		&more,
-	)?;
-	if !link.starts_with(&format!("{}/", settings.link_server)) {
+	let link = ask("PUT", &format!("{}/new", SERVER), Some(file), &more)?;
+	if !link.starts_with(&format!("{}/", SERVER)) {
 		return Err(say(
 			"The server gave a strange answer.",
 			"Serwer odpowiedział coś dziwnego.",
@@ -54,7 +66,7 @@ pub fn create(settings: &Settings, file: &Path, title: &str, game: &str) -> Resu
 		.arg(&picture)
 		.status();
 	if made.is_ok_and(|s| s.success())
-		&& let Err(e) = ask(settings, "PUT", &format!("{link}.jpg"), Some(&picture), &[])
+		&& let Err(e) = ask("PUT", &format!("{link}.jpg"), Some(&picture), &[])
 	{
 		crate::system::log(&format!("no picture for the link: {e}"));
 	}
@@ -62,26 +74,20 @@ pub fn create(settings: &Settings, file: &Path, title: &str, game: &str) -> Resu
 	Ok(link)
 }
 
-pub fn remove(settings: &Settings, link: &str) -> Result<(), String> {
+pub fn remove(link: &str) -> Result<(), String> {
 	// The key goes to nobody else.
-	if settings.link_server.is_empty() || !link.starts_with(&format!("{}/", settings.link_server)) {
+	if SERVER.is_empty() || !link.starts_with(&format!("{}/", SERVER)) {
 		return Err(say(
 			"This link is on another server.",
 			"Ten link jest na innym serwerze.",
 		)
 		.into());
 	}
-	ask(settings, "DELETE", link, None, &[]).map(|_| ())
+	ask("DELETE", link, None, &[]).map(|_| ())
 }
 
 /// curl comes with Windows. The key goes in through its input, so other programs cannot see it.
-fn ask(
-	settings: &Settings,
-	method: &str,
-	to: &str,
-	file: Option<&Path>,
-	more: &[String],
-) -> Result<String, String> {
+fn ask(method: &str, to: &str, file: Option<&Path>, more: &[String]) -> Result<String, String> {
 	let mut words = String::new();
 	let mut add = |name: &str, value: &str| {
 		let _ = writeln!(
@@ -92,10 +98,7 @@ fn ask(
 	};
 	add("url", to);
 	add("request", method);
-	add(
-		"header",
-		&format!("Authorization: Bearer {}", settings.link_key),
-	);
+	add("header", &format!("Authorization: Bearer {}", key()?));
 	more.iter().for_each(|h| add("header", h));
 	if let Some(file) = file {
 		add("upload-file", &file.to_string_lossy());
@@ -137,9 +140,49 @@ fn ask(
 	let text = String::from_utf8_lossy(&output.stdout).into_owned();
 	match text.rsplit_once('\n') {
 		Some((answer, code)) if code.starts_with('2') => Ok(answer.trim().into()),
+		Some((_, "507")) => Err(say(
+			"The link server is full. Try again tomorrow.",
+			"Serwer linków jest pełny. Spróbuj jutro.",
+		)
+		.into()),
+		Some((_, "429")) => Err(say(
+			"You have too many links. Delete one or wait until one ends.",
+			"Masz za dużo linków. Usuń jeden albo poczekaj, aż któryś wygaśnie.",
+		)
+		.into()),
 		Some((answer, _)) => Err(answer.trim().into()),
 		None => Err(text),
 	}
+}
+
+/// This copy of Klips proves with it that a link is its own.
+fn key() -> Result<String, String> {
+	static ONCE: Mutex<()> = Mutex::new(());
+	let _one_at_a_time = ONCE.lock().unwrap();
+	let file = crate::system::data_folder().join("link.key");
+	if let Ok(key) = fs::read_to_string(&file)
+		&& key.len() >= 32
+	{
+		return Ok(key);
+	}
+	let mut bytes = [0u8; 32];
+	let status = unsafe {
+		BCryptGenRandom(
+			null_mut(),
+			bytes.as_mut_ptr(),
+			bytes.len() as u32,
+			BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+		)
+	};
+	if status != 0 {
+		return Err(format!("BCryptGenRandom {status}"));
+	}
+	let key = bytes.iter().fold(String::new(), |mut out, b| {
+		let _ = write!(out, "{b:02x}");
+		out
+	});
+	fs::write(file, &key).map_err(|e| e.to_string())?;
+	Ok(key)
 }
 
 /// Percent signs for everything a header may not carry.
@@ -156,6 +199,25 @@ fn escape(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+	/// Run `wrangler dev --port 8799` in `server/` first, then set KLIPS_SERVER, KLIPS_DATA and KLIPS_CLIP.
+	#[test]
+	#[ignore = "needs the server"]
+	fn a_link_comes_and_goes() {
+		let settings = crate::settings::Settings {
+			link_name: "gracz".into(),
+			..Default::default()
+		};
+		let clip = std::env::var("KLIPS_CLIP").unwrap();
+		let link = super::create(&settings, clip.as_ref(), "Strzał", "Minecraft").unwrap();
+		println!("{link}");
+		let page = crate::system::command("curl.exe")
+			.args(["-s", &link])
+			.output();
+		let page = String::from_utf8(page.unwrap().stdout).unwrap();
+		assert!(page.contains("Strzał") && page.contains("gracz · Minecraft"));
+		super::remove(&link).unwrap();
+	}
+
 	#[test]
 	fn titles_fit_in_a_header() {
 		assert_eq!(super::escape("Żółw 1\r\n"), "%C5%BB%C3%B3%C5%82w%201%0D%0A");

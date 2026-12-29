@@ -3,9 +3,9 @@
 	"main": "src/index.js",
 	"compatibility_date": "2026-12-01",
 	"r2_buckets": [{ "binding": "CLIPS", "bucket_name": "klips" }],
-	// The free plan of R2 ends at 10 GB. The secret KEY is set with: wrangler secret put KEY
+	// The free plan of R2 ends at 10 GB. The secret KEY is any long random text: wrangler secret put KEY
 	// A link works for DAYS; LINK_LIFE in src/link.rs says the same.
-	"vars": { "LIMIT_GB": 9, "DAYS": 3 },
+	"vars": { "LIMIT_GB": 9, "PERSON_GB": 2, "DAYS": 3 },
 	// Once a night, also when nobody sends anything.
 	"triggers": { "crons": ["0 4 * * *"] }
 }

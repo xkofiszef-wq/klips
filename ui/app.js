@@ -249,7 +249,6 @@ function putInAlbum(file, name, inside) {
 	sendAlbums(albums);
 }
 function makeLink(file) {
-	if (!S.link_server) return toast({ text: t('Links need a server first. Add it in Settings, under Storage.'), good: false });
 	const go = () => {
 		localStorage.linksKnown = 1;
 		if (!file.link) toast({ text: t('Sending the clip'), good: true });
@@ -864,9 +863,6 @@ function sections() {
 			drivePicture(),
 			row(t('Limit'), S.limit_gb ? t('Over the limit, the oldest files go to the Recycle Bin. Files you renamed or put in an album stay.') : '', list(t('Storage limit'), S.limit_gb, [[0, t('No limit')], ...[1, 5, 10, 25, 50, 100, 200, 500].map(g => [g, `${g} GB`])], v => pick({ limit_gb: Number(v) }))),
 			S.limit_gb > 0 && toggle('limit_recordings_only', t('Only remove long recordings'), t('Clips and screenshots always stay.'), '.sub'),
-			row(t('Links'), t('Your clips go to this server when you create a link.'), [
-				el('input.text', { value: S.link_server, placeholder: 'https://', 'aria-label': t('Address of the link server'), spellcheck: false, onchange: e => pick({ link_server: e.target.value }) }),
-				el('input.text', { type: 'password', value: S.link_key, placeholder: t('Key'), 'aria-label': t('Key of the link server'), autocomplete: 'off', onchange: e => pick({ link_key: e.target.value }) })]),
 			row(t('Your name'), t('Shown next to clips you share. Empty means no name.'), el('input.text', { value: S.link_name, maxLength: 32, 'aria-label': t('Your name'), spellcheck: false, onchange: e => pick({ link_name: e.target.value }) })),
 		]],
 		['notes', 'bell', t('Notes in the game'), [

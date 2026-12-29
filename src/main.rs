@@ -489,9 +489,9 @@ fn answer(app: &Arc<App>, questions: mpsc::Receiver<Ask>) {
 			Ask::Delete { name } => {
 				if file(&name).is_some_and(|f| system::recycle(&f)) {
 					if let Some(link) = library::link(&name) {
-						let (app, settings) = (app.clone(), settings.clone());
+						let app = app.clone();
 						thread::spawn(move || {
-							if let Err(e) = link::remove(&settings, &link) {
+							if let Err(e) = link::remove(&link) {
 								app.toast(
 									&format!(
 										"{link}: {} {e}",
@@ -566,12 +566,12 @@ fn answer(app: &Arc<App>, questions: mpsc::Receiver<Ask>) {
 				});
 			}),
 			Ask::Unlink { name } => {
-				let (app, settings) = (app.clone(), settings.clone());
+				let app = app.clone();
 				thread::spawn(move || {
 					let Some(link) = library::link(&name) else {
 						return;
 					};
-					match link::remove(&settings, &link) {
+					match link::remove(&link) {
 						Ok(()) => {
 							library::set_link(&name, None);
 							app.toast(say("The link is gone", "Link usunięty"), true);

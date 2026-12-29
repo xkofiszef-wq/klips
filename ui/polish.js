@@ -15,9 +15,7 @@ const POLISH = {
 	'New album': 'Nowy album', 'Another game': 'Inna gra', 'Game': 'Gra', 'Added to {0}': 'Dodano do: {0}',
 	'Klips sends a copy of this clip to the Klips server. Anyone with the link can watch it for 3 days.': 'Klips wyśle kopię tego klipu na swój serwer. Przez 3 dni obejrzy go każdy, kto ma link.',
 	'Copy link ({0} h left)': 'Kopiuj link (jeszcze {0} h)', 'Delete link': 'Usuń link', 'Sending the clip': 'Wysyłam klip',
-	'Links need a server first. Add it in Settings, under Storage.': 'Linki potrzebują najpierw serwera. Dodasz go w ustawieniach, w dziale Miejsce.',
 	'Your name': 'Twoja nazwa', 'Shown next to clips you share. Empty means no name.': 'Widać ją przy klipach, które wysyłasz. Puste pole to brak nazwy.',
-	'Links': 'Linki', 'Your clips go to this server when you create a link.': 'Tam trafia klip, gdy tworzysz link.', 'Address of the link server': 'Adres serwera linków', 'Key of the link server': 'Klucz serwera linków', 'Key': 'Klucz',
 	'Cancel': 'Anuluj', 'More': 'Więcej',
 
 	'edited': 'po edycji', 'Today': 'Dzisiaj', 'Yesterday': 'Wczoraj', 'Other': 'Inne', 'Back': 'Wróć',

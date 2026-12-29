@@ -157,9 +157,6 @@ pub struct Settings {
 	pub more_games: Vec<String>,
 	/// File names of programs that look like games but are not.
 	pub not_games: Vec<String>,
-	/// Where links to clips are made, see `server/`. Empty means no links.
-	pub link_server: String,
-	pub link_key: String,
 	/// The name people see next to a shared clip. Empty means none.
 	pub link_name: String,
 	/// Notes over the game.
@@ -219,8 +216,6 @@ impl Default for Settings {
 			capture: Capture::Game,
 			more_games: Vec::new(),
 			not_games: Vec::new(),
-			link_server: String::new(),
-			link_key: String::new(),
 			link_name: String::new(),
 			popup: true,
 			popup_corner: Corner::TopRight,
@@ -268,14 +263,6 @@ impl Settings {
 		self.bitrate = self.bitrate.clamp(1, 100);
 		self.popup_seconds = self.popup_seconds.clamp(2, 15);
 		self.text_size = self.text_size.clamp(80, 150);
-		// Clips and the key only travel encrypted, unless the server is this computer.
-		let server = self.link_server.trim().trim_end_matches('/');
-		let fine = ["https://", "http://127.0.0.1:"]
-			.iter()
-			.any(|s| server.starts_with(s));
-		self.link_server = if fine { server.into() } else { String::new() };
-		self.link_server.retain(|c| c.is_ascii_graphic());
-		self.link_key.retain(|c| c.is_ascii_graphic());
 		self.link_name = self.link_name.trim().chars().take(32).collect();
 		self
 	}
