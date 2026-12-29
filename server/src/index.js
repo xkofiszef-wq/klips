@@ -44,15 +44,18 @@ function words(request, name, most) {
 	try { given = decodeURIComponent(given); } catch {}
 	return encodeURIComponent([...given.replace(/\s+/g, ' ').trim()].slice(0, most).join('').toWellFormed());
 }
+/** "Dying Light: The Beast" is dying-light-the-beast in the address. */
+const slug = game => game.toLowerCase().replaceAll('ł', 'l').normalize('NFD').replace(/[\u0300-\u036f'’]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'game';
+const place = (url, clip, id) => `${url.origin}/games/${slug(decodeURIComponent(clip.game ?? ''))}/clips/${id}`;
 /** The card Discord shows: docs.discord.com/developers/link-previews/component-embeds */
-function card(link, title, about) {
+function card(link, raw, title, about) {
 	const plain = words => words.replace(/[\\*_~`|>#\[\]()<@:-]/g, '\\$&');
 	const button = (label, url) => ({ type: 2, style: 5, label, url });
 	const component = {
 		type: 17, accent_color: 0xffc52e, components: [
 			{ type: 10, content: `**${plain(title)}**${about && `\n${plain(about)}`}` },
-			{ type: 12, items: [{ media: { url: `${link}.mp4` } }] },
-			{ type: 1, components: [button('Watch in browser', link), button('Download', `${link}.mp4?download`)] },
+			{ type: 12, items: [{ media: { url: `${raw}.mp4` } }] },
+			{ type: 1, components: [button('Watch in browser', link), button('Download', `${raw}.mp4?download`)] },
 		],
 	};
 	return JSON.stringify({ component }).replaceAll('<', '\\u003c');
@@ -66,46 +69,63 @@ async function add(request, env, url, by) {
 	if (all + size > env.LIMIT_GB * 1e9) return text(507, 'The server is full.');
 	if (theirs + size > env.PERSON_GB * 1e9) return text(429, 'Too many links from one person.');
 	const id = [...crypto.getRandomValues(new Uint8Array(12))].map(n => 'abcdefghijkmnpqrstuvwxyz23456789'[n % 32]).join('');
-	await env.CLIPS.put(`${id}.mp4`, request.body, { customMetadata: { by, from, title: words(request, 'x-title', 80) || 'Clip', game: words(request, 'x-game', 40), player: words(request, 'x-player', 32), width: `${number(request, 'x-width')}`, height: `${number(request, 'x-height')}` } });
-	return text(201, `${url.origin}/${id}`);
+	const clip = { by, from, title: words(request, 'x-title', 80) || 'Clip', game: words(request, 'x-game', 40), player: words(request, 'x-player', 32), width: `${number(request, 'x-width')}`, height: `${number(request, 'x-height')}` };
+	await env.CLIPS.put(`${id}.mp4`, request.body, { customMetadata: clip });
+	return text(201, place(url, clip, id));
 }
-async function show(env, url, id) {
-	const file = await env.CLIPS.head(`${id}.mp4`);
-	if (!file || old(file, env)) return text(404, 'This clip is gone. Links work for a few days.');
-	const { width, height } = file.customMetadata;
-	const [name, player, game] = ['title', 'player', 'game'].map(key => decodeURIComponent(file.customMetadata[key] ?? ''));
-	const link = `${url.origin}/${id}`, about = [player, game].filter(Boolean).join(' · '), title = safe(name);
-	return new Response(`<!doctype html>
-<html lang="en">
+const HEADERS = { 'content-type': 'text/html; charset=utf-8', vary: 'accept-language', 'content-security-policy': "default-src 'none'; style-src 'self'; font-src 'self'; media-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'" };
+/** One page in the look of public/style.css. */
+const page = (polish, title, head, body, status = 200) => new Response(`<!doctype html>
+<html lang="${polish ? 'pl' : 'en'}" data-theme="gold">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width">
 <meta name="robots" content="noindex">
 <title>${title}</title>
-<script id="discord:component-embed" type="application/json">${card(link, name, about)}</script>
+${head}
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/style.css">
+<body class="clip">
+<header class="bar"><div class="wide"><a class="mark" href="/"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M7 3v18M17 3v18M3 7.5h4M3 12h18M3 16.5h4M17 7.5h4M17 16.5h4"/></svg>Klips</a></div></header>
+${body}
+</body>
+</html>`, { status, headers: HEADERS });
+const speaksPolish = request => /^pl\b/i.test(request.headers.get('accept-language') ?? '');
+const gone = polish => page(polish, 'Klips', '', `<main class="wide gone">
+<h1>${polish ? 'Tego klipu już nie ma' : 'This clip is gone'}</h1>
+<p>${polish ? 'Linki działają 3 dni. Poproś o nowy.' : 'Links work for 3 days. Ask for a new one.'}</p>
+<a class="act" href="/">${polish ? 'Co to jest Klips?' : 'What is Klips?'}</a>
+</main>`, 404);
+
+async function show(request, env, url, id) {
+	const file = await env.CLIPS.head(`${id}.mp4`), polish = speaksPolish(request);
+	if (!file || old(file, env)) return gone(polish);
+	const { width, height } = file.customMetadata;
+	const [name, player, game] = ['title', 'player', 'game'].map(key => decodeURIComponent(file.customMetadata[key] ?? ''));
+	const link = place(url, file.customMetadata, id), about = [player, game].filter(Boolean).join(' · '), title = safe(name);
+	// Short links from before, and links with another game in them.
+	if (url.origin + url.pathname !== link) return Response.redirect(link, 302);
+	const raw = `${url.origin}/${id}`, left = Math.max(1, Math.ceil((env.DAYS * 864e5 - (Date.now() - file.uploaded)) / 36e5));
+	const ends = polish ? `Zniknie za ${left} godz.` : `Gone in ${left} ${left === 1 ? 'hour' : 'hours'}`;
+	return page(polish, title, `<script id="discord:component-embed" type="application/json">${card(link, raw, name, about)}</script>
 <meta name="theme-color" content="#ffc52e">
 <meta property="og:type" content="video.other">
 <meta property="og:site_name" content="Klips">
 <meta property="og:title" content="${title}">
 <meta property="og:url" content="${link}">
-<meta property="og:image" content="${link}.jpg">
-<meta property="og:video" content="${link}.mp4">
-<meta property="og:video:secure_url" content="${link}.mp4">
+<meta property="og:image" content="${raw}.jpg">
+<meta property="og:video" content="${raw}.mp4">
+<meta property="og:video:secure_url" content="${raw}.mp4">
 <meta property="og:video:type" content="video/mp4">
 <meta property="og:video:width" content="${width}">
 <meta property="og:video:height" content="${height}">
 <meta name="twitter:card" content="player">
-<meta name="twitter:player:stream" content="${link}.mp4">
-<style>
-body { margin: 0; min-height: 100vh; display: grid; place-content: center; gap: 14px; background: #15171b; color: #f4f5f7; font: 600 18px "Segoe UI", system-ui, sans-serif; }
-video { max-width: 100vw; max-height: 84vh; background: #000; }
-h1 { font-size: 20px; margin: 0 14px; }
-p { font-weight: 400; margin: -8px 14px 0; color: #b9bdc6; }
-a { color: #ffc52e; }
-</style>
-<video src="/${id}.mp4" poster="/${id}.jpg" controls autoplay muted playsinline></video>
-<h1>${title}</h1>
-<p>${about && `${safe(about)} · `}<a href="/${id}.mp4?download">Download</a></p>
-</html>`, { headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; media-src 'self'; img-src 'self'" } });
+<meta name="twitter:player:stream" content="${raw}.mp4">`, `<main class="wide">
+<video src="/${id}.mp4" poster="/${id}.jpg" width="${width}" height="${height}" controls autoplay muted playsinline></video>
+<div class="about">
+<div><h1>${title}</h1><p>${player && `<b>${safe(player)}</b>`}${game && `<span>${safe(game)}</span>`}<span>${ends}</span></p></div>
+<a class="act main" href="/${id}.mp4?download">${polish ? 'Pobierz' : 'Download'}</a>
+</div>
+</main>`);
 }
 async function send(request, env, key, type) {
 	const range = request.headers.has('range');
@@ -129,10 +149,10 @@ export default {
 	scheduled: (_, env) => tidy(env),
 	async fetch(request, env) {
 		const url = new URL(request.url), { method } = request;
-		const [, id, type] = /^\/([a-z2-9]{12})(?:\.(mp4|jpg))?$/.exec(url.pathname) ?? [];
+		const [, id, type] = /^\/(?:games\/[a-z0-9-]+\/clips\/)?([a-z2-9]{12})(?:\.(mp4|jpg))?$/.exec(url.pathname) ?? [];
 		if (method === 'GET' || method === 'HEAD') {
-			if (!id) return text(404, 'Klips');
-			return type ? send(request, env, `${id}.${type}`, type) : show(env, url, id);
+			if (!id) return url.pathname.startsWith('/games') ? Response.redirect(`${url.origin}/`, 302) : gone(speaksPolish(request));
+			return type ? send(request, env, `${id}.${type}`, type) : show(request, env, url, id);
 		}
 		const by = await owner(request);
 		if (!env.KEY || !by) return text(403, 'Wrong key.');

@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en" data-theme="gold">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Klips, a clip recorder for Windows</title>
+<meta name="description" content="Klips keeps the last 30 seconds of your game. Press F8 after the good part, cut it and send a link.">
+<meta name="theme-color" content="#26150c">
+<meta property="og:title" content="Klips keeps the last 30 seconds of your game">
+<meta property="og:description" content="Press F8 after the good part, cut it and send a link.">
+<meta property="og:type" content="website">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="preload" href="/latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/style.css">
+<body>
+<header class="bar"><div class="wide">
+	<a class="mark" href="/" aria-label="Klips"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M7 3v18M17 3v18M3 7.5h4M3 12h18M3 16.5h4M17 7.5h4M17 16.5h4"/></svg>Klips</a>
+	<nav>
+		<a href="#links" data-pl="Linki">Links</a>
+		<a href="#editor" data-pl="Edytor">Editor</a>
+		<a href="#colours" data-pl="Kolory">Colours</a>
+	</nav>
+	<button type="button" id="language" lang="pl" hidden>Polski</button>
+</div></header>
+
+<main>
+<section class="hero wide">
+	<h1 data-pl="Zachowaj ostatnie 30&nbsp;sekund">Keep the last 30&nbsp;seconds</h1>
+	<p data-pl="Coś się udało w grze? Dopiero wtedy wciśnij F8.">Something good happened in your game? Press F8 after it, not before.</p>
+	<button type="button" id="save" class="act main" hidden><span data-pl="Wypróbuj na tym filmie">Try it on this video</span><kbd>F8</kbd></button>
+	<figure class="stage">
+		<video src="/van.mp4" poster="/van.jpg" width="1280" height="720" muted loop playsinline preload="auto" aria-label="A player walks up to a van in a dark forest. Its doors swing open."></video>
+		<p id="saved" role="status"></p>
+		<canvas id="strip" width="1440" height="68" aria-hidden="true"></canvas>
+	</figure>
+</section>
+
+<section class="links" id="links"><div class="wide">
+	<h2 data-pl="Jedno kliknięcie i masz link">One click makes the link</h2>
+	<p class="address"><span id="host">klips.klips-gg.workers.dev</span><wbr>/games<wbr>/the-last-signal<wbr>/clips<wbr>/k7mwq4xe2pzt</p>
+	<div class="pair">
+		<img src="/clip.webp" width="1280" height="860" loading="lazy" alt="The page your friend opens: the video, its title, the game and a download button">
+		<dl>
+			<div><dt data-pl="3 dni">3 days</dt><dd data-pl="Tyle działa link. Potem klip znika z serwera, u ciebie zostaje.">The link works that long. Then the clip leaves the server and stays on your PC.</dd></div>
+			<div><dt data-pl="95 MB">95 MB</dt><dd data-pl="Największy klip, jaki wyślesz. Dłuższe najpierw skróć.">The biggest clip you can send. Cut longer ones first.</dd></div>
+			<div><dt data-pl="Bez konta">No account</dt><dd data-pl="Ani dla ciebie, ani dla tego, kto ogląda.">Not for you, not for whoever watches.</dd></div>
+		</dl>
+	</div>
+</div></section>
+
+<section class="wide" id="editor">
+	<div class="head">
+		<h2 data-pl="Wytnij nudną część">Take out the boring part</h2>
+		<p data-pl="Przesuń końce, podziel klip, zwolnij go albo przytnij do 9:16 na telefon.">Drag the ends, split the clip, slow it down or crop it to 9:16 for phones.</p>
+	</div>
+	<img class="shot" src="/editor.webp" width="1180" height="780" loading="lazy" alt="The Klips editor with a clip, its timeline and the speed, sound and shape buttons">
+</section>
+
+<section class="wide colours" id="colours">
+	<div>
+		<h2 data-pl="Pięć zestawów kolorów">Five sets of colours</h2>
+		<fieldset>
+			<legend data-pl="Wybierz, a strona też się zmieni.">Pick one, this page changes too.</legend>
+			<label><input type="radio" name="theme" value="gold" checked><i></i><span data-pl="Świecące złoto">Glowing gold</span></label>
+			<label><input type="radio" name="theme" value="bottle"><i></i><span data-pl="Butelkowa zieleń">Bottle green</span></label>
+			<label><input type="radio" name="theme" value="petrol"><i></i><span data-pl="Petrol i limonka">Petrol lime</span></label>
+			<label><input type="radio" name="theme" value="pool"><i></i><span data-pl="Basen i salon gier">Pool arcade</span></label>
+			<label><input type="radio" name="theme" value="cherry"><i></i><span data-pl="Wiśnia i lód">Cherry ice</span></label>
+		</fieldset>
+	</div>
+	<img class="shot" id="library" src="/gold.webp" width="1180" height="624" loading="lazy" alt="The Klips library with clips grouped by day">
+</section>
+
+<section class="wide" id="memory">
+	<h2 data-pl="Ile pamięci zabiera grze">How much memory it takes from your game</h2>
+	<table>
+		<tr><th scope="row" data-pl="Czeka na grę, okno schowane">Waiting for a game, window hidden</th><td>3&nbsp;MB</td></tr>
+		<tr><th scope="row" data-pl="Pilnuje ostatnich sekund w grze">Keeping the last seconds in a game</th><td>54&nbsp;MB</td></tr>
+		<tr><th scope="row" data-pl="Otwarta biblioteka">Library open</th><td>94&nbsp;MB</td></tr>
+	</table>
+	<p class="note" data-pl="Zmierzone na jednym komputerze z Windows 11 i małą grą testową, w grudniu 2026. U ciebie może wyjść trochę inaczej.">Measured on one Windows 11 PC with a small test game, in December 2026. Yours may differ a little.</p>
+</section>
+</main>
+
+<footer><div class="wide">
+	<h2 data-pl="Klipsa nie da się jeszcze pobrać">Klips is not out yet</h2>
+	<p data-pl="Instalator dla Windows jest w przygotowaniu. Na razie ta strona pokazuje klipy, które ktoś ci wysłał.">The Windows installer is still being made. For now this page shows the clips people send you.</p>
+	<details>
+		<summary data-pl="Co ta strona przechowuje">What this page keeps</summary>
+		<p data-pl="Klip, jego tytuł, nazwę gry i nick wpisany w Klipsie. Do tego zaszyfrowany skrót adresu IP, żeby jedna osoba nie zapełniła serwera. Po 3 dniach wszystko znika. Kto dostanie link, ten obejrzy klip.">The clip, its title, the game and the name typed into Klips. Also a scrambled form of the IP address, so one person cannot fill the server. All of it goes after 3 days. Anyone with the link can watch the clip.</p>
+	</details>
+	<p class="note"><span data-pl="Filmy i obrazki pochodzą z gier The Last Signal i Concrete Underworld. Czcionka:">The pictures come from the games The Last Signal and Concrete Underworld. Typeface:</span> <a href="/archivo-license.txt">Archivo</a></p>
+</div></footer>
+<script src="/site.js"></script>
+</body>
+</html>

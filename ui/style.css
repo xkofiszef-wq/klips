@@ -22,10 +22,10 @@
 	--deck: #17123d; --deck-ink: #e8f8ff; --deck-soft: #9fb4e0; --deck-line: #37306f;
 	--accent: #ff7fc0; --on-accent: #17123d; --strong: #17123d; --on-strong: #ff9ccf; --rec: #ff7fc0;
 }
-:root[data-theme=medal] {
-	--ground: #15171b; --raised: #1f2227; --line: #353a42; --ink: #f4f5f7; --soft: #a3a9b4;
-	--deck: #0c0d10; --deck-ink: #f4f5f7; --deck-soft: #969ca8; --deck-line: #2b2f36;
-	--accent: #ffb700; --on-accent: #1a1200; --strong: #ffb700; --on-strong: #1a1200; --rec: #ff4b4b;
+:root[data-theme=cherry] {
+	--ground: #430f1e; --raised: #56182a; --line: #83394c; --ink: #fff0ea; --soft: #e3b4b8;
+	--deck: #2b0812; --deck-ink: #fff0ea; --deck-soft: #d3a0a7; --deck-line: #5f2333;
+	--accent: #8fe0ff; --on-accent: #0a2432; --strong: #8fe0ff; --on-strong: #0a2432; --rec: #ff6b57;
 }
 
 :root[data-contrast] { --soft: color-mix(in srgb, var(--ink) 92%, var(--ground)); --line: color-mix(in srgb, var(--ink) 62%, var(--ground)); --deck-soft: color-mix(in srgb, var(--deck-ink) 92%, var(--deck)); --deck-line: color-mix(in srgb, var(--deck-ink) 60%, var(--deck)); }

@@ -4,6 +4,8 @@
 	"account_id": "5428cb534e687636c7f2997dd1f8e64e",
 	"main": "src/index.js",
 	"compatibility_date": "2026-12-01",
+	// The home page. Every other address goes to src/index.js.
+	"assets": { "directory": "./public" },
 	"r2_buckets": [{ "binding": "CLIPS", "bucket_name": "klips" }],
 	// The free plan of R2 ends at 10 GB. The secret KEY is any long random text: wrangler secret put KEY
 	// A link works for DAYS; LINK_LIFE in src/link.rs says the same.

@@ -80,7 +80,7 @@ const POLISH = {
 	'Top left': 'Lewy górny', 'Top right': 'Prawy górny', 'Bottom left': 'Lewy dolny', 'Bottom right': 'Prawy dolny',
 	'Sound when a clip is saved': 'Dźwięk po zapisaniu klipu', 'So you know it worked without leaving the game.': 'Wiesz, że się udało, bez wychodzenia z gry.',
 	'Look': 'Wygląd', 'Colors': 'Kolory', 'Language': 'Język',
-	'Glowing gold': 'Świecące złoto', 'Bottle green': 'Butelkowa zieleń', 'Petrol lime': 'Petrol i limonka', 'Pool arcade': 'Basen i salon gier', 'Medal': 'Medal',
+	'Glowing gold': 'Świecące złoto', 'Bottle green': 'Butelkowa zieleń', 'Petrol lime': 'Petrol i limonka', 'Pool arcade': 'Basen i salon gier', 'Cherry ice': 'Wiśnia i lód',
 	'Accessibility': 'Dostępność', 'Text size': 'Wielkość tekstu', 'Higher contrast': 'Większy kontrast', 'Stronger lines and brighter small text.': 'Mocniejsze linie i wyraźniejszy mały tekst.',
 	'Less motion': 'Mniej ruchu', 'Things appear at once instead of moving.': 'Rzeczy pojawiają się od razu, bez animacji.', 'Names next to the icons': 'Nazwy obok ikon', 'The bar on top always says what each icon does.': 'Pasek na górze zawsze mówi, co robi ikona.',
 	'Start with Windows': 'Włączaj razem z Windows', 'Klips waits in the tray, next to the clock.': 'Klips czeka w zasobniku, obok zegara.',

@@ -54,7 +54,9 @@ pub enum Theme {
 	Bottle,
 	Petrol,
 	Pool,
-	Medal,
+	/// Older settings call this place "medal".
+	#[serde(alias = "medal")]
+	Cherry,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -90,7 +92,7 @@ impl Theme {
 			Self::Bottle => (0xef, 0xe6, 0xd3),
 			Self::Petrol => (0xf1, 0xfa, 0xfd),
 			Self::Pool => (0xe8, 0xf8, 0xff),
-			Self::Medal => (0xf4, 0xf5, 0xf7),
+			Self::Cherry => (0xff, 0xf0, 0xea),
 		}
 	}
 
@@ -101,7 +103,7 @@ impl Theme {
 			Self::Bottle => (0xff, 0x52, 0x32),
 			Self::Petrol => (0xc9, 0xf5, 0x2c),
 			Self::Pool => (0xff, 0x7f, 0xc0),
-			Self::Medal => (0xff, 0xb7, 0x00),
+			Self::Cherry => (0x8f, 0xe0, 0xff),
 		}
 	}
 
@@ -112,7 +114,7 @@ impl Theme {
 			Self::Bottle => (0x08, 0x24, 0x1a),
 			Self::Petrol => (0x04, 0x28, 0x33),
 			Self::Pool => (0x17, 0x12, 0x3d),
-			Self::Medal => (0x0c, 0x0d, 0x10),
+			Self::Cherry => (0x2b, 0x08, 0x12),
 		}
 	}
 }
@@ -283,8 +285,12 @@ mod tests {
 
 	#[test]
 	fn old_or_odd_files_still_load() {
-		let s: Settings = serde_json::from_str(r#"{"fps":9999,"codec":"hevc"}"#).unwrap();
+		let s: Settings =
+			serde_json::from_str(r#"{"fps":9999,"codec":"hevc","theme":"medal"}"#).unwrap();
 		let s = s.in_range();
-		assert_eq!((s.fps, s.codec, s.longest()), (240, Codec::Hevc, 30));
+		assert_eq!(
+			(s.fps, s.codec, s.longest(), s.theme),
+			(240, Codec::Hevc, 30, Theme::Cherry)
+		);
 	}
 }

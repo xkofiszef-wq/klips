@@ -776,7 +776,7 @@ const THEMES = [
 	['bottle', 'Bottle green', ['#0e3426', '#efe6d3', '#ff5232']],
 	['petrol', 'Petrol lime', ['#083a48', '#f1fafd', '#c9f52c']],
 	['pool', 'Pool arcade', ['#5cc9e8', '#17123d', '#ff7fc0']],
-	['medal', 'Medal', ['#15171b', '#f4f5f7', '#ffb700']],
+	['cherry', 'Cherry ice', ['#430f1e', '#fff0ea', '#8fe0ff']],
 ];
 
 /** What clips weigh with these settings, and what they weighed so far. */

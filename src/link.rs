@@ -210,6 +210,7 @@ mod tests {
 		let clip = std::env::var("KLIPS_CLIP").unwrap();
 		let link = super::create(&settings, clip.as_ref(), "Strzał", "Minecraft").unwrap();
 		println!("{link}");
+		assert!(link.contains("/games/minecraft/clips/"));
 		let page = crate::system::command("curl.exe")
 			.args(["-s", &link])
 			.output();
