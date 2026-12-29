@@ -1,0 +1,103 @@
+// Keeps shared clips and shows them, also inside Discord. Only somebody with the key can add or remove one.
+
+const text = (status, words) => new Response(words, { status, headers: { 'content-type': 'text/plain; charset=utf-8' } });
+const safe = words => words.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const TYPES = { mp4: 'video/mp4', jpg: 'image/jpeg' };
+
+async function allowed(request, env) {
+	const hash = words => crypto.subtle.digest('SHA-256', new TextEncoder().encode(words));
+	const [given, right] = await Promise.all([hash(request.headers.get('authorization') ?? ''), hash(`Bearer ${env.KEY}`)]);
+	return !!env.KEY && crypto.subtle.timingSafeEqual(given, right);
+}
+async function stored(env) {
+	let bytes = 0, cursor;
+	do {
+		const page = await env.CLIPS.list({ cursor });
+		for (const file of page.objects) bytes += file.size;
+		cursor = page.truncated ? page.cursor : undefined;
+	} while (cursor);
+	return bytes;
+}
+const number = (request, name) => Math.min(8192, Math.max(1, Number.parseInt(request.headers.get(name)) || 1));
+
+async function add(request, env, url) {
+	const size = Number(request.headers.get('content-length'));
+	if (!size || !request.body) return text(411, 'The size is missing.');
+	if (await stored(env) + size > env.LIMIT_GB * 1e9) return text(507, 'The server is full. Remove some links first.');
+	const id = [...crypto.getRandomValues(new Uint8Array(12))].map(n => 'abcdefghijkmnpqrstuvwxyz23456789'[n % 32]).join('');
+	const title = (request.headers.get('x-title') ?? 'Clip').slice(0, 600);
+	await env.CLIPS.put(`${id}.mp4`, request.body, { customMetadata: { title, width: `${number(request, 'x-width')}`, height: `${number(request, 'x-height')}` } });
+	return text(201, `${url.origin}/${id}`);
+}
+async function show(env, url, id) {
+	const file = await env.CLIPS.head(`${id}.mp4`);
+	if (!file) return text(404, 'This clip is gone.');
+	let { title, width, height } = file.customMetadata;
+	try { title = decodeURIComponent(title); } catch {}
+	title = safe(title);
+	const link = `${url.origin}/${id}`;
+	return new Response(`<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<meta name="robots" content="noindex">
+<title>${title}</title>
+<meta property="og:type" content="video.other">
+<meta property="og:site_name" content="Klips">
+<meta property="og:title" content="${title}">
+<meta property="og:url" content="${link}">
+<meta property="og:image" content="${link}.jpg">
+<meta property="og:video" content="${link}.mp4">
+<meta property="og:video:secure_url" content="${link}.mp4">
+<meta property="og:video:type" content="video/mp4">
+<meta property="og:video:width" content="${width}">
+<meta property="og:video:height" content="${height}">
+<meta name="twitter:card" content="player">
+<meta name="twitter:player:stream" content="${link}.mp4">
+<style>
+body { margin: 0; min-height: 100vh; display: grid; place-content: center; gap: 14px; background: #15171b; color: #f4f5f7; font: 600 18px "Segoe UI", system-ui, sans-serif; }
+video { max-width: 100vw; max-height: 84vh; background: #000; }
+h1 { font-size: 20px; margin: 0 14px; }
+</style>
+<video src="/${id}.mp4" poster="/${id}.jpg" controls autoplay muted playsinline></video>
+<h1>${title}</h1>
+</html>`, { headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; media-src 'self'; img-src 'self'" } });
+}
+async function send(request, env, key, type) {
+	const range = request.headers.has('range');
+	const file = await env.CLIPS.get(key, { range: request.headers, onlyIf: request.headers }).catch(() => undefined);
+	if (file === undefined) return text(416, 'There is no such part.');
+	if (!file) return text(404, 'This clip is gone.');
+	const headers = new Headers({ 'content-type': TYPES[type], 'accept-ranges': 'bytes', etag: file.httpEtag, 'cache-control': 'public, max-age=3600', 'x-content-type-options': 'nosniff' });
+	if (!file.body) return new Response(null, { status: 304, headers });
+	if (range && file.range) {
+		const { offset = 0, length = file.size - offset } = file.range;
+		headers.set('content-range', `bytes ${offset}-${offset + length - 1}/${file.size}`);
+		headers.set('content-length', length);
+		return new Response(file.body, { status: 206, headers });
+	}
+	headers.set('content-length', file.size);
+	return new Response(file.body, { headers });
+}
+
+export default {
+	async fetch(request, env) {
+		const url = new URL(request.url), { method } = request;
+		const [, id, type] = /^\/([a-z2-9]{12})(?:\.(mp4|jpg))?$/.exec(url.pathname) ?? [];
+		if (method === 'GET' || method === 'HEAD') {
+			if (!id) return text(404, 'Klips');
+			return type ? send(request, env, `${id}.${type}`, type) : show(env, url, id);
+		}
+		if (!await allowed(request, env)) return text(403, 'Wrong key.');
+		if (method === 'PUT' && url.pathname === '/new') return add(request, env, url);
+		if (method === 'PUT' && type === 'jpg' && Number(request.headers.get('content-length')) < 2e6 && await env.CLIPS.head(`${id}.mp4`)) {
+			await env.CLIPS.put(`${id}.jpg`, request.body);
+			return text(201, 'ok');
+		}
+		if (method === 'DELETE' && id && !type) {
+			await env.CLIPS.delete([`${id}.mp4`, `${id}.jpg`]);
+			return text(200, 'ok');
+		}
+		return text(400, 'Klips does not know this request.');
+	},
+};

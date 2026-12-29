@@ -1,159 +1,758 @@
-//! Klips keeps the last 30 seconds of the screen and sound in memory. F8 saves them as an MP4.
+//! Klips records the screen in the background, saves the last seconds on a key press
+//! and has a window for the clips and the settings.
 #![windows_subsystem = "windows"]
 
 mod audio;
+mod edit;
+mod games;
+mod hotkeys;
+mod library;
+mod link;
+mod popup;
 mod recorder;
+mod settings;
+mod system;
+mod window;
 
-use recorder::Ring;
-use std::fs::{self, File};
-use std::io::Write;
-use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::ptr::null_mut;
-use std::sync::{Arc, Mutex, OnceLock};
+use edit::Edit;
+use hotkeys::Hotkeys;
+use recorder::{Engine, Event};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use settings::Settings;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, Mutex};
 use std::thread;
-use tray_icon::menu::{Menu, MenuEvent, MenuItem};
-use tray_icon::{Icon, TrayIconBuilder};
-use windows_sys::Win32::System::Com::CoTaskMemFree;
-use windows_sys::Win32::System::Diagnostics::Debug::MessageBeep;
-use windows_sys::Win32::System::SystemInformation::GetLocalTime;
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{MOD_NOREPEAT, RegisterHotKey, VK_F8};
-use windows_sys::Win32::UI::Shell::{FOLDERID_Videos, SHGetKnownFolderPath};
-use windows_sys::Win32::UI::WindowsAndMessaging::*;
+use std::time::Duration;
+use system::say;
+use tao::event::{Event as Tao, WindowEvent};
+use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
+use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use window::Window;
+use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
+use windows_sys::Win32::System::Threading::{
+	CreateEventW, INFINITE, SetEvent, WaitForSingleObject,
+};
 
-static LOG: OnceLock<File> = OnceLock::new();
-
-fn log_file() -> File {
-	LOG.get().unwrap().try_clone().unwrap()
+/// Things only the main thread can do.
+enum Main {
+	Show,
+	Script(String),
+	Refresh,
+	/// The theme, the language or the text size changed.
+	Look,
+	Quit,
 }
 
-fn log(text: &str) {
-	let _ = writeln!(log_file(), "{} {text}", now());
+/// What the window and the tray ask for.
+#[derive(Deserialize)]
+#[serde(tag = "cmd", rename_all = "snake_case")]
+enum Ask {
+	Ready,
+	Clip {
+		seconds: u32,
+	},
+	Record,
+	Screenshot,
+	Set {
+		settings: Box<Settings>,
+	},
+	/// While the window waits for a new key, the old ones must not fire.
+	HoldKeys {
+		on: bool,
+	},
+	Devices,
+	PickFolder,
+	OpenFolder,
+	Reveal {
+		name: String,
+	},
+	Play {
+		name: String,
+	},
+	Delete {
+		name: String,
+	},
+	Rename {
+		name: String,
+		to: String,
+	},
+	Edit {
+		name: String,
+		edit: Edit,
+	},
+	/// All albums, the way they should be from now on.
+	Albums {
+		albums: Vec<library::Album>,
+	},
+	Game {
+		name: String,
+		game: String,
+	},
+	/// Puts the file on the clipboard.
+	Copy {
+		name: String,
+	},
+	/// Puts a copy of the clip on the server and the link on the clipboard.
+	Link {
+		name: String,
+		title: String,
+	},
+	Unlink {
+		name: String,
+	},
+	/// The program Klips records now is not a game.
+	NotAGame,
+	/// Shows an example of the note.
+	TryNote,
+	/// The files on disk changed.
+	Files,
+	#[serde(skip)]
+	Note {
+		title: String,
+		text: String,
+	},
+}
+
+struct App {
+	engine: Arc<Engine>,
+	main: Mutex<EventLoopProxy<Main>>,
+	asks: Mutex<Sender<Ask>>,
+	/// The window is open and its page has loaded.
+	page_ready: AtomicBool,
+	notes: Mutex<Sender<popup::Note>>,
 }
 
 fn main() {
 	if let Err(problem) = start() {
-		let text: Vec<u16> = problem.encode_utf16().chain([0]).collect();
-		let title: Vec<u16> = "Klips\0".encode_utf16().collect();
-		unsafe { MessageBoxW(null_mut(), text.as_ptr(), title.as_ptr(), MB_ICONERROR) };
+		system::error_box(&problem);
 	}
 }
 
 fn start() -> Result<(), String> {
-	if unsafe { RegisterHotKey(null_mut(), 1, MOD_NOREPEAT, VK_F8 as u32) } == 0 {
-		return Err(
-			"F8 is taken. Klips is already running, or another program uses this key.".into(),
+	system::start_log().map_err(|e| format!("Cannot write the log: {e}"))?;
+	let hidden = std::env::args().any(|a| a == "--hidden");
+	let Some(second_start) = only_one() else {
+		return Ok(());
+	};
+	let settings = Settings::load();
+	system::speak(settings.language);
+	system::ffmpeg().arg("-version").output().map_err(|_| {
+		say(
+			"Klips needs ffmpeg. Install it with: winget install Gyan.FFmpeg",
+			"Klips potrzebuje programu ffmpeg. Zainstaluj go tak: winget install Gyan.FFmpeg",
+		)
+	})?;
+
+	let event_loop = EventLoopBuilder::<Main>::with_user_event().build();
+	let monitors = event_loop.available_monitors().map(|m| {
+		let name = m.name().unwrap_or_default();
+		(m.size().width, m.size().height, system::refresh_rate(&name))
+	});
+	let monitors = monitors.collect();
+	let (asks, questions) = mpsc::channel();
+	let tell = {
+		let (main, asks) = (
+			Mutex::new(event_loop.create_proxy()),
+			Mutex::new(asks.clone()),
 		);
+		move |event| {
+			let (text, good) = match event {
+				Event::Saved(name) => (library::saved_text(&name).to_string(), true),
+				Event::Failed(text) => (text, false),
+			};
+			let note = Ask::Note {
+				title: text.clone(),
+				text: String::new(),
+			};
+			let _ = asks.lock().unwrap().send(note);
+			let script = call("toast", &json!({ "text": text, "good": good }));
+			let _ = main.lock().unwrap().send_event(Main::Script(script));
+			let _ = asks.lock().unwrap().send(Ask::Files);
+		}
+	};
+	let app = Arc::new(App {
+		engine: Engine::new(settings, monitors, tell),
+		main: Mutex::new(event_loop.create_proxy()),
+		asks: Mutex::new(asks),
+		page_ready: AtomicBool::new(false),
+		notes: Mutex::new(popup::start()),
+	});
+
+	let engine = app.engine.clone();
+	thread::spawn(move || engine.run());
+	let worker = app.clone();
+	thread::spawn(move || answer(&worker, questions));
+	let ticker = app.clone();
+	thread::spawn(move || tick(&ticker));
+	let opener = app.clone();
+	thread::spawn(move || {
+		while unsafe { WaitForSingleObject(second_start as _, INFINITE) } == 0 {
+			opener.send(Main::Show);
+		}
+	});
+	app.ask(Ask::Files);
+	if !hidden {
+		app.send(Main::Show);
 	}
-	let folder = videos_folder()
-		.ok_or("Windows did not say where the Videos folder is.")?
-		.join("Klips");
-	fs::create_dir_all(&folder).map_err(|e| format!("Cannot create {}: {e}", folder.display()))?;
-	let log =
-		File::create(folder.join("klips.log")).map_err(|e| format!("Cannot write the log: {e}"))?;
-	LOG.set(log).unwrap();
-	recorder::ffmpeg()
-		.arg("-version")
-		.output()
-		.map_err(|_| "Klips needs ffmpeg. Install it with: winget install Gyan.FFmpeg")?;
 
-	let ring = Arc::new(Mutex::new(Ring::default()));
-	let recording = ring.clone();
-	thread::spawn(move || recorder::run(&recording));
-
-	let save = MenuItem::new("Save clip\tF8", true, None);
-	let open = MenuItem::new("Open clips", true, None);
-	let quit = MenuItem::new("Quit", true, None);
-	let menu = Menu::with_items(&[&save, &open, &quit]).map_err(|e| e.to_string())?;
+	let [open, clip, record, quit] = [(); 4].map(|()| MenuItem::new("", true, None));
+	let line = PredefinedMenuItem::separator();
+	let menu =
+		Menu::with_items(&[&open, &clip, &record, &line, &quit]).map_err(|e| e.to_string())?;
 	let tray = TrayIconBuilder::new()
 		.with_menu(Box::new(menu))
-		.with_icon(dot(false))
-		.with_tooltip("Klips: starting")
+		.with_menu_on_left_click(false)
+		.with_icon(tray_icon(false))
+		.with_tooltip("Klips")
 		.build()
 		.map_err(|e| e.to_string())?;
+	let (open_id, clip_id, record_id, quit_id) = (
+		open.id().clone(),
+		clip.id().clone(),
+		record.id().clone(),
+		quit.id().clone(),
+	);
+	let menu_app = app.clone();
+	MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
+		if event.id == open_id {
+			menu_app.send(Main::Show);
+		} else if event.id == clip_id {
+			let seconds = menu_app
+				.engine
+				.settings()
+				.clips
+				.first()
+				.map_or(30, |c| c.seconds);
+			menu_app.ask(Ask::Clip { seconds });
+		} else if event.id == record_id {
+			menu_app.ask(Ask::Record);
+		} else if event.id == quit_id {
+			menu_app.send(Main::Quit);
+		}
+	})));
+	let click_app = app.clone();
+	TrayIconEvent::set_event_handler(Some(move |event| {
+		if let TrayIconEvent::Click {
+			button: MouseButton::Left,
+			button_state: MouseButtonState::Up,
+			..
+		} = event
+		{
+			click_app.send(Main::Show);
+		}
+	}));
 
-	let mut was_live = false;
-	unsafe { SetTimer(null_mut(), 0, 1000, None) };
-	let mut message: MSG = unsafe { std::mem::zeroed() };
-	while unsafe { GetMessageW(&mut message, null_mut(), 0, 0) } > 0 {
-		match message.message {
-			WM_HOTKEY => save_clip(&ring, &folder),
-			WM_TIMER if message.hwnd.is_null() => {
-				let live = !ring.lock().unwrap().is_empty();
-				if live != was_live {
-					was_live = live;
-					let _ = tray.set_icon(Some(dot(live)));
-					let _ = tray.set_tooltip(Some(if live {
-						"Klips: recording, F8 saves the last 30 seconds"
-					} else {
-						"Klips: not recording, see klips.log"
-					}));
+	let mut window: Option<Window> = None;
+	let mut shown = None;
+	event_loop.run(move |event, target, flow| {
+		*flow = ControlFlow::Wait;
+		match event {
+			Tao::UserEvent(Main::Show) => match &window {
+				Some(open) => open.front(),
+				None => match Window::open(target, app.clone(), app.engine.settings()) {
+					Ok(new) => window = Some(new),
+					Err(e) => {
+						let text = format!("The window cannot open: {e}");
+						system::log(&text);
+						thread::spawn(move || system::error_box(&text));
+					}
+				},
+			},
+			Tao::UserEvent(Main::Script(script)) => {
+				if let Some(window) = &window {
+					window.run(&script);
 				}
 			}
-			_ => unsafe {
-				TranslateMessage(&message);
-				DispatchMessageW(&message);
-			},
-		}
-		while let Ok(event) = MenuEvent::receiver().try_recv() {
-			if event.id == save.id() {
-				save_clip(&ring, &folder);
-			} else if event.id == open.id() {
-				let _ = Command::new("explorer").arg(&folder).spawn();
-			} else if event.id == quit.id() {
-				// ffmpeg stops on its own when its pipes close.
-				return Ok(());
+			Tao::UserEvent(Main::Look) => {
+				shown = None;
+				if let Some(window) = &window {
+					window.dress(&app.engine.settings());
+				}
 			}
+			Tao::UserEvent(Main::Refresh) => {
+				let state = (app.engine.is_live(), app.engine.is_recording());
+				if shown != Some(state) {
+					shown = Some(state);
+					open.set_text(say("Open Klips", "Otwórz Klips"));
+					clip.set_text(say("Save clip", "Zapisz klip"));
+					quit.set_text(say("Quit", "Zakończ"));
+					let _ = tray.set_icon(Some(tray_icon(state.0)));
+					let _ = tray.set_tooltip(Some(match state {
+						(_, true) => say("Klips: recording", "Klips: nagrywa"),
+						(true, false) => say("Klips: ready to clip", "Klips: gotowy"),
+						_ => say("Klips: waiting", "Klips: czeka"),
+					}));
+					record.set_text(if state.1 {
+						say("Stop recording", "Zakończ nagrywanie")
+					} else {
+						say("Start recording", "Zacznij nagrywać")
+					});
+				}
+			}
+			Tao::UserEvent(Main::Quit) => {
+				window = None;
+				app.engine.finish();
+				*flow = ControlFlow::Exit;
+			}
+			// Closing only hides Klips in the tray and gives the memory of the page back.
+			Tao::WindowEvent {
+				event: WindowEvent::CloseRequested,
+				..
+			} => {
+				app.page_ready.store(false, Ordering::Relaxed);
+				window = None;
+			}
+			_ => {}
 		}
-	}
-	Ok(())
-}
-
-fn save_clip(ring: &Arc<Mutex<Ring>>, folder: &Path) {
-	let ring = ring.clone();
-	let file = folder.join(format!("Klips {}.mp4", now()));
-	thread::spawn(move || {
-		let result = recorder::save(&ring, &file);
-		log(&format!("{}: {result:?}", file.display()));
-		unsafe { MessageBeep(if result.is_ok() { MB_OK } else { MB_ICONERROR }) };
 	});
 }
 
-/// Local time that is also safe in a file name.
-fn now() -> String {
-	let t = unsafe {
-		let mut t = std::mem::zeroed();
-		GetLocalTime(&mut t);
-		t
-	};
-	format!(
-		"{}-{:02}-{:02} {:02}-{:02}-{:02}.{:03}",
-		t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, t.wMilliseconds
-	)
-}
+impl App {
+	fn send(&self, message: Main) {
+		let _ = self.main.lock().unwrap().send_event(message);
+	}
 
-fn videos_folder() -> Option<PathBuf> {
-	unsafe {
-		let mut path = null_mut();
-		let found = SHGetKnownFolderPath(&FOLDERID_Videos, 0, null_mut(), &mut path) >= 0;
-		let folder = found.then(|| {
-			let length = (0..).take_while(|&i| *path.add(i) != 0).count();
-			PathBuf::from(String::from_utf16_lossy(std::slice::from_raw_parts(
-				path, length,
-			)))
+	fn ask(&self, ask: Ask) {
+		let _ = self.asks.lock().unwrap().send(ask);
+	}
+
+	fn call(&self, function: &str, value: &Value) {
+		if self.page_ready.load(Ordering::Relaxed) {
+			self.send(Main::Script(call(function, value)));
+		}
+	}
+
+	fn toast(&self, text: &str, good: bool) {
+		self.call("toast", &json!({ "text": text, "good": good }));
+	}
+
+	fn note(&self, title: String, text: String) {
+		let game = self.engine.game.lock().unwrap().clone();
+		let _ = self.notes.lock().unwrap().send(popup::Note {
+			title,
+			text: if text.is_empty() {
+				game.as_ref().map_or("Klips".into(), |g| g.name.clone())
+			} else {
+				text
+			},
+			icon: game.map(|g| g.exe),
+			settings: self.engine.settings(),
 		});
-		CoTaskMemFree(path as *const _);
-		folder
+	}
+
+	fn noted(&self, result: std::io::Result<()>) {
+		if let Err(e) = result {
+			self.toast(
+				&format!("{} {e}", say("Not saved.", "Nie zapisano.")),
+				false,
+			);
+		}
+		self.show_files();
+	}
+
+	fn show_files(&self) {
+		let settings = self.engine.settings();
+		let (free, total) = system::disk_space(&settings.folder);
+		let files = library::list(&settings);
+		let albums = library::notes().unwrap_or_default().albums;
+		self.call(
+			"files",
+			&json!({ "files": files, "albums": albums, "free": free, "total": total }),
+		);
+	}
+
+	fn show_settings(&self, taken: &[String]) {
+		self.call(
+			"settings",
+			&json!({
+				"settings": self.engine.settings(),
+				"taken": taken,
+				"monitors": self.engine.monitors,
+				"encoders": self.engine.encoders.get(),
+			}),
+		);
 	}
 }
 
-/// A record dot: red while recording, grey while not.
-fn dot(live: bool) -> Icon {
-	let color = if live { [230, 57, 53] } else { [130, 130, 130] };
+fn call(function: &str, value: &Value) -> String {
+	format!("window.klips?.{function}({value})")
+}
+
+/// Does what was asked, one thing at a time, so quick changes of a slider stay in order.
+fn answer(app: &Arc<App>, questions: mpsc::Receiver<Ask>) {
+	let engine = &app.engine;
+	let (mut _keys, mut taken) = start_keys(app);
+	for ask in questions {
+		let settings = engine.settings();
+		let file = |name: &str| library::path(&settings, name);
+		match ask {
+			Ask::Ready => {
+				app.page_ready.store(true, Ordering::Relaxed);
+				app.show_settings(&taken);
+				app.show_files();
+			}
+			Ask::Clip { seconds } => {
+				engine.save_clip(seconds);
+				app.call("clipping", &json!(seconds));
+			}
+			Ask::Record if engine.is_recording() => engine.stop_recording(),
+			Ask::Record => engine.start_recording(),
+			Ask::Screenshot => engine.screenshot(),
+			Ask::Set { settings: new } => {
+				let mut new = new.in_range();
+				if new.autostart != settings.autostart && !system::set_autostart(new.autostart) {
+					new.autostart = settings.autostart;
+					app.toast(
+						say(
+							"Windows did not accept the startup change.",
+							"Windows nie przyjął zmiany autostartu.",
+						),
+						false,
+					);
+				}
+				system::speak(new.language);
+				engine.set(new.clone());
+				if let Err(e) = new.save() {
+					app.toast(
+						&format!(
+							"{} {e}",
+							say("Settings are not saved.", "Ustawienia nie są zapisane.")
+						),
+						false,
+					);
+				}
+				let keys = |s: &Settings| {
+					(
+						s.clips.clone(),
+						s.record_key.clone(),
+						s.screenshot_key.clone(),
+					)
+				};
+				if keys(&new) != keys(&settings) {
+					// The old keys have to go before the new ones can come.
+					_keys = None;
+					(_keys, taken) = start_keys(app);
+				}
+				app.show_settings(&taken);
+				let look = |s: &Settings| (s.theme, s.language, s.text_size);
+				if look(&new) != look(&settings) {
+					app.send(Main::Look);
+				}
+				if new.folder != settings.folder {
+					app.ask(Ask::Files);
+				}
+			}
+			Ask::HoldKeys { on: true } => _keys = None,
+			Ask::HoldKeys { on: false } => {
+				_keys = None;
+				(_keys, taken) = start_keys(app);
+				app.show_settings(&taken);
+			}
+			Ask::Devices => {
+				let app = app.clone();
+				thread::spawn(move || {
+					let (mics, apps) = (audio::microphones(), audio::apps_with_sound());
+					app.call(
+						"devices",
+						&json!({ "mics": mics, "apps": apps, "programs": games::open_programs() }),
+					);
+				});
+			}
+			Ask::PickFolder => {
+				let app = app.clone();
+				thread::spawn(move || {
+					let start = app.engine.settings().folder;
+					if let Some(folder) = rfd::FileDialog::new().set_directory(start).pick_folder()
+					{
+						let settings = Settings {
+							folder,
+							..app.engine.settings()
+						};
+						app.ask(Ask::Set {
+							settings: Box::new(settings),
+						});
+					}
+				});
+			}
+			Ask::OpenFolder => {
+				let _ = std::fs::create_dir_all(&settings.folder);
+				system::open(&settings.folder);
+			}
+			Ask::Reveal { name } => with_file(app, file(&name), system::show_in_folder),
+			Ask::Play { name } => with_file(app, file(&name), system::open),
+			Ask::Delete { name } => {
+				if file(&name).is_some_and(|f| system::recycle(&f)) {
+					if let Some(link) = library::link(&name) {
+						let (app, settings) = (app.clone(), settings.clone());
+						thread::spawn(move || {
+							if let Err(e) = link::remove(&settings, &link) {
+								app.toast(
+									&format!(
+										"{link}: {} {e}",
+										say("The link still works.", "Link nadal działa.")
+									),
+									false,
+								);
+							}
+						});
+					}
+					library::forget(&name);
+					app.toast(
+						say("Moved to the Recycle Bin", "Przeniesiono do kosza"),
+						true,
+					);
+				} else {
+					app.toast(
+						say(
+							"Not deleted. Another program may be using this file.",
+							"Nie usunięto. Może inny program używa tego pliku.",
+						),
+						false,
+					);
+				}
+				app.show_files();
+			}
+			Ask::Copy { name } => with_file(app, file(&name), |f| {
+				if system::copy_file(f) {
+					app.toast(
+						say(
+							"Copied. Paste it with Ctrl + V.",
+							"Skopiowano. Wklej przez Ctrl + V.",
+						),
+						true,
+					);
+				} else {
+					app.toast(
+						say(
+							"Not copied. Try again.",
+							"Nie skopiowano. Spróbuj jeszcze raz.",
+						),
+						false,
+					);
+				}
+			}),
+			Ask::Link { name, title } => with_file(app, file(&name), |f| {
+				let (app, f, settings) = (app.clone(), f.to_path_buf(), settings.clone());
+				thread::spawn(move || {
+					let known = library::link(&name);
+					let made = known.map_or_else(|| link::create(&settings, &f, &title), Ok);
+					match made {
+						Ok(link) => {
+							let copied = system::copy_text(&link);
+							let text = if copied {
+								say("Link copied", "Link skopiowany")
+							} else {
+								&link
+							};
+							app.toast(text, true);
+							library::set_link(&name, Some(link));
+							app.show_files();
+						}
+						Err(e) => {
+							app.toast(&format!("{} {e}", say("No link.", "Nie ma linku.")), false)
+						}
+					}
+				});
+			}),
+			Ask::Unlink { name } => {
+				let (app, settings) = (app.clone(), settings.clone());
+				thread::spawn(move || {
+					let Some(link) = library::link(&name) else {
+						return;
+					};
+					match link::remove(&settings, &link) {
+						Ok(()) => {
+							library::set_link(&name, None);
+							app.toast(say("The link is gone", "Link usunięty"), true);
+							app.show_files();
+						}
+						Err(e) => app.toast(
+							&format!("{} {e}", say("The link still works.", "Link nadal działa.")),
+							false,
+						),
+					}
+				});
+			}
+			Ask::NotAGame => {
+				let game = engine.game.lock().unwrap().take();
+				if let Some(game) = game {
+					let exe = games::file_name(&game.exe);
+					let mut new = settings.clone();
+					new.more_games.retain(|g| !g.eq_ignore_ascii_case(&exe));
+					new.not_games.push(exe);
+					app.ask(Ask::Set {
+						settings: Box::new(new),
+					});
+				}
+			}
+			Ask::TryNote => app.note(
+				say("Clip saved", "Klip zapisany").into(),
+				say(
+					"This is where notes appear",
+					"Tutaj pojawiają się powiadomienia",
+				)
+				.into(),
+			),
+			Ask::Note { title, text } => {
+				// The window has its own notes.
+				if settings.popup && !system::in_front() {
+					app.note(title, text);
+				}
+			}
+			Ask::Rename { name, to } => {
+				let result = library::rename(&settings, &name, &to);
+				app.show_files();
+				match result {
+					Ok(new) => app.call("renamed", &json!({ "from": name, "to": new })),
+					Err(e) => {
+						app.toast(&e, false);
+						app.call("renamed", &json!({ "from": name, "to": name }));
+					}
+				}
+				app.ask(Ask::Files);
+			}
+			Ask::Edit { name, edit } => {
+				if edit.is_sane() {
+					with_file(app, file(&name), |f| engine.edit(f.to_path_buf(), edit));
+				}
+			}
+			Ask::Albums { albums } => app.noted(library::change_notes(|n| n.albums = albums)),
+			Ask::Game { name, game } => app.noted(library::set_game(&name, &game)),
+			Ask::Files => {
+				library::enforce_limit(&settings);
+				app.show_files();
+				let app = app.clone();
+				thread::spawn(move || {
+					// One at a time; a second round finds nothing left to do.
+					static BUSY: Mutex<()> = Mutex::new(());
+					let _busy = BUSY.lock();
+					library::make_strips(&app.engine.settings(), || app.show_files());
+				});
+			}
+		}
+	}
+}
+
+fn with_file(app: &App, file: Option<std::path::PathBuf>, action: impl FnOnce(&Path)) {
+	match file {
+		Some(file) => action(&file),
+		None => {
+			app.toast(say("This file is gone.", "Tego pliku już nie ma."), false);
+			app.show_files();
+		}
+	}
+}
+
+fn start_keys(app: &Arc<App>) -> (Option<Hotkeys>, Vec<String>) {
+	let settings = app.engine.settings();
+	let mut keys = Vec::new();
+	let mut actions: Vec<Box<dyn Fn() -> Ask + Send>> = Vec::new();
+	for clip in settings.clips {
+		if let Some(key) = clip.key {
+			keys.push(key);
+			actions.push(Box::new(move || Ask::Clip {
+				seconds: clip.seconds,
+			}));
+		}
+	}
+	if let Some(key) = settings.record_key {
+		keys.push(key);
+		actions.push(Box::new(|| Ask::Record));
+	}
+	if let Some(key) = settings.screenshot_key {
+		keys.push(key);
+		actions.push(Box::new(|| Ask::Screenshot));
+	}
+	let app = app.clone();
+	let (hotkeys, taken) = Hotkeys::start(keys, move |i| app.ask(actions[i]()));
+	(Some(hotkeys), taken)
+}
+
+/// Keeps the tray and the open window up to date.
+fn clip_hint(settings: &Settings) -> String {
+	let Some((key, seconds)) =
+		(settings.clips.iter()).find_map(|c| Some((c.key.as_ref()?, c.seconds)))
+	else {
+		return say(
+			"Set a clip key in Settings",
+			"Ustaw klawisz klipu w ustawieniach",
+		)
+		.into();
+	};
+	let saves = say("saves the last", "zapisuje ostatnie");
+	format!("{} {saves} {seconds} s", key.label)
+}
+
+fn tick(app: &App) {
+	let mut encoders_shown = false;
+	let mut watch = games::Watch::default();
+	let mut greeted = 0;
+	let mut round = 0u64;
+	loop {
+		round += 1;
+		thread::sleep(Duration::from_millis(200));
+		if round % 5 == 0 {
+			let settings = app.engine.settings();
+			let mut now_on = app.engine.game.lock().unwrap();
+			let game = watch.look(&settings, now_on.as_ref());
+			now_on.clone_from(&game);
+			drop(now_on);
+			if let Some(game) = game.filter(|g| g.pid != greeted) {
+				greeted = game.pid;
+				system::log(&format!("game: {game:?}"));
+				if settings.popup && settings.clipping {
+					app.ask(Ask::Note {
+						title: format!(
+							"{} {}",
+							say("Klips is recording", "Klips nagrywa"),
+							game.name
+						),
+						text: clip_hint(&settings),
+					});
+				}
+			}
+		}
+		app.send(Main::Refresh);
+		if app.page_ready.load(Ordering::Relaxed) {
+			app.call("state", &json!(app.engine.state()));
+			if !encoders_shown && let Some(found) = app.engine.encoders.get() {
+				encoders_shown = true;
+				app.call("encoders", &json!(found));
+			}
+		}
+	}
+}
+
+/// None when Klips already runs; that one opens its window instead.
+fn only_one() -> Option<isize> {
+	let test = std::env::var_os("KLIPS_DATA").is_some();
+	let name = system::wide(if test { "KlipsShowTest" } else { "KlipsShow" });
+	unsafe {
+		let event = CreateEventW(std::ptr::null(), 0, 0, name.as_ptr());
+		if GetLastError() == ERROR_ALREADY_EXISTS {
+			SetEvent(event);
+			return None;
+		}
+		Some(event as isize)
+	}
+}
+
+/// A record dot: red while capturing, grey while not.
+fn dot(live: bool) -> (Vec<u8>, u32, u32) {
+	let [r, g, b] = if live { [255, 90, 70] } else { [130, 130, 130] };
 	let pixels = (0..32 * 32).flat_map(|i| {
 		let (x, y) = ((i % 32) as f32 - 15.5, (i / 32) as f32 - 15.5);
 		let alpha = (14.0 - x.hypot(y)).clamp(0.0, 1.0) * 255.0;
-		[color[0], color[1], color[2], alpha as u8]
+		[r, g, b, alpha as u8]
 	});
-	Icon::from_rgba(pixels.collect(), 32, 32).unwrap()
+	(pixels.collect(), 32, 32)
+}
+
+fn tray_icon(live: bool) -> Icon {
+	let (pixels, width, height) = dot(live);
+	Icon::from_rgba(pixels, width, height).unwrap()
 }

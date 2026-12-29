@@ -1,0 +1,8 @@
+{
+	"name": "klips",
+	"main": "src/index.js",
+	"compatibility_date": "2026-12-01",
+	"r2_buckets": [{ "binding": "CLIPS", "bucket_name": "klips" }],
+	// The free plan of R2 ends at 10 GB. The secret KEY is set with: wrangler secret put KEY
+	"vars": { "LIMIT_GB": 9 }
+}
