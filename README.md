@@ -1,0 +1,88 @@
+<img src="server/public/icon.svg" width="72" alt="">
+
+# Klips
+
+Klips keeps the last seconds of your game. When something good happens, press F8 and it becomes a clip.
+
+It runs on 64-bit Windows 10 and 11. The program is written in Rust, ffmpeg does the recording, and the window is a web page shown by WebView2. The window speaks English and Polish.
+
+![The library with clips from two games](server/public/gold.webp)
+
+## What it does
+
+- Waits next to the clock and starts capturing when it sees a game. It can also capture the whole screen all the time.
+- Saves clips from 5 seconds to 5 minutes, with up to five keys for different lengths.
+- Makes long recordings and screenshots.
+- Records at up to 144 FPS in H.264 or HEVC. The graphics card does the work (NVIDIA, AMD or Intel, but only NVIDIA has been tried so far), or the processor when the card cannot.
+- Puts sound on separate tracks: everything together, the computer, the microphone and Discord.
+- Cuts parts out of a clip, changes its speed, volume and shape, and saves the result as a copy.
+- Makes a link to a clip in one click, for clips up to 95 MB. Links stop working after 3 days.
+- Plays a sound of your choice after saving. That sound never ends up in a clip.
+
+## Install
+
+Run `Klips-Setup-<version>.exe`. It brings its own ffmpeg and does not need an administrator. The installer is not signed, so Windows may warn about it.
+
+| Key | What happens |
+| --- | --- |
+| F8 | Saves the last 30 seconds |
+| F9 | Starts a long recording, and stops it |
+
+Both can be changed in the settings, where you can also set a key for screenshots. Clips are saved in the `Klips` folder inside your Videos folder.
+
+## Separate sound tracks
+
+Track 1 has everything, because most players only play the first one. The rest are for editing:
+
+| Microphone | Track 2 | Track 3 | Track 4 |
+| --- | --- | --- | --- |
+| On | Computer | Microphone | Discord |
+| Off | Computer | Discord | |
+
+While Discord is open, Klips records every other program on its own. A program that has just started making sound can lose its first 2 seconds that way.
+
+![Cutting a clip](server/public/editor.webp)
+
+## Build
+
+You need [Rust](https://rustup.rs) with the Visual Studio C++ tools, and ffmpeg in `PATH`:
+
+```powershell
+winget install Gyan.FFmpeg
+cargo run --release
+```
+
+The installer also needs NSIS. This makes `target\Klips-Setup-<version>.exe` and takes a few minutes, because ffmpeg is big:
+
+```powershell
+winget install NSIS.NSIS
+.\installer\build.ps1
+```
+
+Run the tests with `cargo test`. Set `KLIPS_DATA` to an empty folder to try Klips without touching your own settings.
+
+## The page with the clips
+
+`server/` is the site at [klips-gg.pages.dev](https://klips-gg.pages.dev). It runs on Cloudflare Pages and keeps the clips in an R2 bucket named `klips`. To try it on your computer:
+
+```powershell
+cd server
+npx wrangler@4 pages dev --port 8799
+```
+
+Build Klips with `KLIPS_SERVER` set to `http://127.0.0.1:8799` and it will send links there.
+
+The storage limits and the number of days are in `server/wrangler.jsonc`. If you change the days, change `LINK_LIFE` in `src/link.rs` too. `server/old-address.jsonc` is for the old address: it sends people to the new one and removes old clips every night.
+
+## Where things are
+
+| Folder | What is inside |
+| --- | --- |
+| `src/` | The program. `recorder.rs` runs ffmpeg, `audio.rs` collects the sound, `games.rs` notices games |
+| `ui/` | The window. Polish texts are in `polish.js` |
+| `server/` | The site and the links |
+| `installer/` | The installer and the icons |
+
+## Licences of other people's work
+
+The installer contains ffmpeg from [gyan.dev](https://www.gyan.dev/ffmpeg/builds/), under GPL 3. The Archivo font is under the SIL Open Font License. Both licence texts are installed with Klips.
