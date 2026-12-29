@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
 
@@ -329,25 +330,67 @@ fn make_strip(file: &Path, kind: &str, strip: &Path) -> io::Result<Details> {
 	}
 }
 
-pub fn probe(file: &Path) -> io::Result<Details> {
-	let output = system::command("ffprobe")
-		.args(["-v", "error", "-select_streams", "v:0", "-of", "json"])
-		.args([
-			"-show_entries",
-			"stream=codec_name,width,height:format=duration",
-		])
+/// What ffmpeg says about a file. Only it comes with Klips: ffprobe would be another 230 MB.
+fn describe(file: &Path) -> io::Result<String> {
+	let output = system::command("ffmpeg")
+		.args(["-hide_banner", "-i"])
 		.arg(file)
+		.stderr(Stdio::piped())
 		.output()?;
-	let json: serde_json::Value = serde_json::from_slice(&output.stdout)?;
-	let stream = &json["streams"][0];
-	let duration = json["format"]["duration"].as_str().unwrap_or("0");
-	Ok(Details {
-		duration: duration.parse().unwrap_or(0.0),
-		width: stream["width"].as_u64().unwrap_or(0) as u32,
-		height: stream["height"].as_u64().unwrap_or(0) as u32,
-		codec: stream["codec_name"].as_str().unwrap_or("").to_string(),
+	Ok(String::from_utf8_lossy(&output.stderr).into_owned())
+}
+
+pub fn probe(file: &Path) -> io::Result<Details> {
+	Ok(details(&describe(file)?))
+}
+
+/// The codec of the video and "audio" for every sound track.
+pub fn streams(file: &Path) -> Vec<String> {
+	tracks(&describe(file).unwrap_or_default())
+}
+
+/// "Stream #0:0[0x1](und): Video: h264 (High) (avc1 / 0x31637661), yuv420p, 1280x720 [SAR 1:1 DAR 16:9], 60 fps"
+fn tracks(text: &str) -> Vec<String> {
+	text.lines()
+		.filter(|line| line.trim_start().starts_with("Stream #"))
+		.filter_map(|line| match line.split_once(": Video: ") {
+			Some((_, video)) => video.split([' ', ',']).next().map(String::from),
+			None => line.contains(": Audio: ").then(|| "audio".into()),
+		})
+		.collect()
+}
+
+fn details(text: &str) -> Details {
+	let duration = text.lines().find_map(|line| {
+		let time = line.trim_start().strip_prefix("Duration: ")?;
+		time.split(',')
+			.next()?
+			.split(':')
+			.try_fold(0.0, |all, part| {
+				part.parse::<f64>().ok().map(|part| all * 60.0 + part)
+			})
+	});
+	let size = text
+		.lines()
+		.filter(|line| line.trim_start().starts_with("Stream #"))
+		.find_map(|line| {
+			let (_, video) = line.split_once(": Video: ")?;
+			video.split([' ', ',']).find_map(|word| {
+				let (width, height) = word.split_once('x')?;
+				Some((width.parse().ok()?, height.parse().ok()?))
+			})
+		});
+	let (width, height) = size.unwrap_or((0, 0));
+	Details {
+		duration: duration.unwrap_or(0.0),
+		width,
+		height,
+		codec: tracks(text)
+			.into_iter()
+			.find(|t| t != "audio")
+			.unwrap_or_default(),
 		frames: 0,
-	})
+	}
 }
 
 /// Gives a file a new name and keeps its ending. Returns the name it got.
@@ -447,6 +490,24 @@ fn game_in(name: &str) -> Option<&str> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn reads_what_ffmpeg_says() {
+		let text = "Input #0, mov, from 'C:\\Stream #0 Video: x.mp4':
+  Duration: 01:02:15.50, start: 0.000000, bitrate: 3454 kb/s
+  Stream #0:0[0x1](und): Video: h264 (High) (avc1 / 0x31637661), yuv420p(tv, progressive), 1280x720 [SAR 1:1 DAR 16:9], 60 fps
+  Stream #0:1[0x2](und): Audio: aac (LC) (mp4a / 0x6134706D), 48000 Hz, stereo
+  Stream #0:2[0x3](und): Audio: aac (LC), 48000 Hz, mono";
+		let d = details(text);
+		assert_eq!((d.duration, d.width, d.height), (3735.5, 1280, 720));
+		assert_eq!(tracks(text), ["h264", "audio", "audio"]);
+		let picture =
+			"  Duration: N/A, bitrate: N/A\n  Stream #0:0: Video: png, rgba(pc), 1920x1080, 25 fps";
+		assert_eq!(
+			(details(picture).duration, details(picture).width),
+			(0.0, 1920)
+		);
+	}
 
 	fn item(name: &str, size: u64) -> Item {
 		Item {

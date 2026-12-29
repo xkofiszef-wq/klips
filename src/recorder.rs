@@ -651,7 +651,7 @@ impl Engine {
 		thread::spawn(move || {
 			let settings = engine.settings();
 			let encoders = engine.encoders.get().cloned().unwrap_or_default();
-			let streams = streams(&file);
+			let streams = library::streams(&file);
 			let hevc = streams.iter().any(|s| s == "hevc");
 			let codec = if hevc { Codec::Hevc } else { Codec::H264 };
 			let settings = Settings { codec, ..settings };
@@ -715,21 +715,6 @@ fn finished(success: bool, name: &str) -> io::Result<String> {
 			"ffmpeg nie mógł zapisać pliku. Sprawdź folder i wolne miejsce na dysku.",
 		)))
 	}
-}
-
-/// The codec of the video and "audio" for every sound track.
-fn streams(file: &Path) -> Vec<String> {
-	let output = system::command("ffprobe")
-		.args(["-v", "error", "-of", "csv=p=0"])
-		.args(["-show_entries", "stream=codec_name,codec_type"])
-		.arg(file)
-		.output();
-	let text = output.map(|o| o.stdout).unwrap_or_default();
-	String::from_utf8_lossy(&text)
-		.lines()
-		.filter_map(|line| line.trim().split_once(','))
-		.map(|(codec, kind)| if kind == "audio" { kind } else { codec }.to_string())
-		.collect()
 }
 
 /// `stem.mp4`, or `stem 2.mp4` and so on when that exists.

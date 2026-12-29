@@ -78,6 +78,7 @@ pub fn command(program: impl AsRef<OsStr>) -> Command {
 	command
 }
 
+/// Windows looks next to klips.exe first, where the installer puts ffmpeg, and then in PATH.
 pub fn ffmpeg() -> Command {
 	let mut command = command("ffmpeg");
 	command.args(["-hide_banner", "-loglevel", "warning"]);
