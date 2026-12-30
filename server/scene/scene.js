@@ -13,6 +13,8 @@ const ease = t => (t = clamp(t), t * t * (3 - 2 * t)), part = (t, a, b) => ease(
 
 const BONE = '#fff0e0', INK = '#1c0f12', RED = '#ff5232', LIME = '#c9f52c', GOLD = '#ffc52e';
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
+// The same condition as in style.css: the words go above the picture.
+const upright = matchMedia('(max-aspect-ratio: 1/1)');
 const root = document.documentElement, canvas = document.getElementById('scene');
 const beats = [...document.querySelectorAll('[data-beat]')];
 
@@ -267,7 +269,7 @@ let width = 1, height = 1, tall = false, spots = [], lower = [];
 function measure() {
 	width = canvas.clientWidth;
 	height = canvas.clientHeight;
-	tall = width < height * .9;
+	tall = upright.matches;
 	renderer.setPixelRatio(min(devicePixelRatio, tall ? 1.75 : 2));
 	renderer.setSize(width, height, false);
 	camera.aspect = width / height;
@@ -353,7 +355,7 @@ let rolled = 0, pushed = 0, push = 0, rush = 0, chosen = 'petrol';
 const pointer = new Vector2(), look = new Vector2(), second = new Vector3(), up2 = new Vector3();
 function pose(y, time, dt) {
 	let [p, inside] = place(y);
-	if (calm.matches) [p, inside] = [Math.round(p), inside.map(() => 1)];
+	if (calm.matches) p = Math.round(p), inside = inside.map((_, i) => i <= p ? 1 : 0);
 	const pick = name => between(p, VIEWS.map(v => [v[name]].flat()));
 	const [side] = pick('aside'), [low, lift] = pick('down'), [back] = pick('away'), [room] = between(p, lower), to = pick('to'), from = pick('from');
 	const far = tall ? back * (1 + room * 1.5) * clamp(.56 / camera.aspect, .85, 1.5) : clamp(1.6 / camera.aspect, 1, 1.5);
@@ -432,7 +434,7 @@ function frame(now) {
 	before = now;
 	seen = calm.matches ? scrollY : mix(seen, scrollY, slow);
 	look.lerp(pointer, 1 - Math.exp(-dt * 4));
-	push = mix(push, pushed, 1 - Math.exp(-dt * 28));
+	push = calm.matches ? pushed : mix(push, pushed, 1 - Math.exp(-dt * 28));
 	rush *= Math.exp(-dt * 2.2);
 	pose(seen, now / 1000, calm.matches ? 0 : dt);
 	renderer.render(scene, camera);
@@ -470,13 +472,14 @@ document.addEventListener('theme', e => { chosen = e.detail; awake(); });
 document.addEventListener('save', () => {
 	pushed = 1;
 	rush = 16;
-	setTimeout(() => { pushed = 0; }, 150);
+	setTimeout(() => { pushed = 0; awake(); }, 150);
 	awake();
 });
 const story = document.querySelector('main');
 story.addEventListener('pointermove', e => { root.classList.toggle('over', !e.target.closest('a, button, label') && over(e)); });
 story.addEventListener('click', e => { if (!e.target.closest('a, button, label') && over(e)) document.getElementById('save').click(); });
 
-document.fonts.load('700 100px Archivo').then(letters, letters);
+document.fonts.load('700 100px Archivo').then(letters, letters).then(measure);
+document.getElementById('language').addEventListener('click', measure); // the words change their height
 letters();
 measure();
