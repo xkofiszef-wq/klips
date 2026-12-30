@@ -37,6 +37,7 @@ use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
 use windows_sys::Win32::System::Threading::{
 	CreateEventW, INFINITE, SetEvent, WaitForSingleObject,
 };
+use windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
 
 /// Things only the main thread can do.
 enum Main {
@@ -175,6 +176,8 @@ fn start(hidden: bool, updated: bool) -> Result<(), String> {
 	if update::install(hidden) {
 		return Ok(());
 	}
+	// Without a name of its own the taskbar shows the icon it remembers from the shortcut, even after it changed.
+	unsafe { SetCurrentProcessExplicitAppUserModelID(system::wide("Klips.Klips").as_ptr()) };
 	let settings = Settings::load();
 	system::speak(settings.language);
 	system::ffmpeg().arg("-version").output().map_err(|_| {
