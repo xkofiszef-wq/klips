@@ -14,7 +14,9 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Gdi::*;
-use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_FILENAME, SND_NODEFAULT};
+use windows_sys::Win32::Media::Audio::{
+	PlaySoundW, SND_ASYNC, SND_FILENAME, SND_MEMORY, SND_NODEFAULT,
+};
 use windows_sys::Win32::Storage::FileSystem::*;
 use windows_sys::Win32::System::Com::CoTaskMemFree;
 use windows_sys::Win32::System::DataExchange::*;
@@ -387,11 +389,16 @@ pub fn keep_sound(from: &Path, to: &Path) -> std::io::Result<()> {
 /// The sound after saving. Played by Klips itself, so it never gets into a recording.
 pub fn chime(good: bool, own: bool) {
 	let file = sound_file();
-	if good && own && file.is_file() {
-		let how = SND_FILENAME | SND_ASYNC | SND_NODEFAULT;
-		unsafe { PlaySoundW(wide(&file).as_ptr(), null_mut(), how) };
-	} else {
-		unsafe { MessageBeep(if good { MB_OK } else { MB_ICONERROR }) };
+	let how = SND_ASYNC | SND_NODEFAULT;
+	unsafe {
+		if !good {
+			MessageBeep(MB_ICONERROR);
+		} else if own && file.is_file() {
+			PlaySoundW(wide(&file).as_ptr(), null_mut(), SND_FILENAME | how);
+		} else {
+			static OURS: &[u8] = include_bytes!("clip.wav");
+			PlaySoundW(OURS.as_ptr().cast(), null_mut(), SND_MEMORY | how);
+		}
 	}
 }
 

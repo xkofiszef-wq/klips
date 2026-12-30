@@ -88,7 +88,7 @@ const POLISH = {
 	'Corner': 'Róg ekranu', 'Click where notes should appear.': 'Kliknij, gdzie mają się pojawiać.', 'How long': 'Jak długo',
 	'Top left': 'Lewy górny', 'Top right': 'Prawy górny', 'Bottom left': 'Lewy dolny', 'Bottom right': 'Prawy dolny',
 	'Sound when a clip is saved': 'Dźwięk po zapisaniu klipu', 'So you know it worked without leaving the game.': 'Wiesz, że się udało, bez wychodzenia z gry.',
-	'The Windows sound': 'Dźwięk z Windows', 'Pick any sound or video. Klips plays its first 10 seconds.': 'Wybierz dowolny dźwięk albo film. Klips zagra jego pierwsze 10 sekund.', 'Back to the Windows sound': 'Wróć do dźwięku z Windows', 'Listen': 'Posłuchaj',
+	'The Klips sound': 'Dźwięk Klipsa', 'Pick any sound or video. Klips plays its first 10 seconds.': 'Wybierz dowolny dźwięk albo film. Klips zagra jego pierwsze 10 sekund.', 'Back to the Klips sound': 'Wróć do dźwięku Klipsa', 'Listen': 'Posłuchaj',
 	'Look': 'Wygląd', 'Colors': 'Kolory', 'Language': 'Język',
 	'Glowing gold': 'Świecące złoto', 'Bottle green': 'Butelkowa zieleń', 'Petrol lime': 'Petrol i limonka', 'Pool arcade': 'Basen i salon gier', 'Cherry ice': 'Wiśnia i lód',
 	'Accessibility': 'Dostępność', 'Text size': 'Wielkość tekstu', 'Higher contrast': 'Większy kontrast', 'Stronger lines and brighter small text.': 'Mocniejsze linie i wyraźniejszy mały tekst.',

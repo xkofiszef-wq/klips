@@ -19,7 +19,7 @@ It runs on 64-bit Windows 10 and 11. The program is written in Rust, ffmpeg does
 - Mutes the computer, the microphone or Discord in a clip you already have, if it was recorded with separate tracks.
 - Keeps people, tags, albums and bookmarks for each clip. The search finds people and tags too.
 - Makes a link to a clip in one click, for clips up to 95 MB. Links stop working after 3 days.
-- Plays a sound of your choice after saving. That sound never ends up in a clip.
+- Plays its own short sound after saving, or one you choose. That sound never ends up in a clip.
 
 ## Install
 

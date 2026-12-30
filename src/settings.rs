@@ -152,7 +152,7 @@ pub struct Settings {
 	pub limit_recordings_only: bool,
 	pub autostart: bool,
 	pub save_sound: bool,
-	/// What the user's own sound was called, empty for the one from Windows. The sound is in system::sound_file.
+	/// What the user's own sound was called, empty for the one inside Klips. The sound is in system::sound_file.
 	pub sound_name: String,
 	pub theme: Theme,
 	pub language: Language,

@@ -1086,8 +1086,8 @@ function sections() {
 			S.popup && row(t('Corner'), t('Click where notes should appear.'), cornerPicker(), '.sub'),
 			S.popup && row(t('How long'), '', choice(t('How long'), S.popup_seconds, [2, 4, 7, 12].map(s => [s, `${s} s`]), popup_seconds => pick({ popup_seconds })), '.sub'),
 			toggle('save_sound', t('Sound when a clip is saved'), t('So you know it worked without leaving the game.')),
-			S.save_sound && row(S.sound_name || t('The Windows sound'), t('Pick any sound or video. Klips plays its first 10 seconds.'), [
-				S.sound_name && square('x', t('Back to the Windows sound'), () => pick({ sound_name: '' })),
+			S.save_sound && row(S.sound_name || t('The Klips sound'), t('Pick any sound or video. Klips plays its first 10 seconds.'), [
+				S.sound_name && square('x', t('Back to the Klips sound'), () => pick({ sound_name: '' })),
 				el('button.act', { onclick: () => ask('try_sound') }, t('Listen')),
 				el('button.act', { onclick: () => ask('pick_sound') }, t('Change')),
 			], '.sub'),
