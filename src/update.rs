@@ -11,6 +11,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::ptr::{null, null_mut};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
@@ -61,6 +62,20 @@ fn home() -> Option<PathBuf> {
 	folder.join("uninstall.exe").exists().then(|| folder.into())
 }
 
+pub fn installed() -> bool {
+	home().is_some()
+}
+
+/// The user asks for a new version, so one that failed before gets another chance.
+pub fn look() -> io::Result<Option<String>> {
+	let home = home().ok_or(io::ErrorKind::NotFound)?;
+	let _ = fs::remove_file(home.join("klips.bad.txt"));
+	let found = fetch(&home, [20, 120]).inspect_err(|e| log(&format!("update: {e}")))?;
+	READY.store(found.is_some(), Ordering::Relaxed);
+	log(&format!("update: asked for, found {found:?}"));
+	Ok(found)
+}
+
 /// Before Klips opens: takes the newest version and changes to it at once. True: close now, the new one opens.
 /// Without the internet, or with a slow one, Klips opens as it is and `run` tries again later.
 pub fn at_start(hidden: bool) -> bool {
@@ -97,7 +112,10 @@ pub fn run(just_updated: bool) {
 }
 
 /// `seconds` is how long the note and the program may take.
+/// One at a time, because they all write the same file.
 fn fetch(home: &Path, seconds: [u32; 2]) -> io::Result<Option<String>> {
+	static ONE: Mutex<()> = Mutex::new(());
+	let _one = ONE.lock().unwrap();
 	let note = get("latest/download/latest.txt", None, seconds[0])?;
 	let Some((version, hash)) = read_note(&note, KEY) else {
 		return Err(io::Error::other("the newest release is not signed by us"));

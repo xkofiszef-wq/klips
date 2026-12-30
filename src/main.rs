@@ -47,7 +47,10 @@ enum Main {
 	/// The theme, the language or the text size changed.
 	Look,
 	/// A new version waits and nobody needs Klips right now.
-	Update,
+	Update {
+		/// From the menu: also with an open window.
+		asked: bool,
+	},
 	Quit,
 }
 
@@ -240,11 +243,18 @@ fn start(hidden: bool, updated: bool) -> Result<(), String> {
 	if !hidden {
 		app.send(Main::Show);
 	}
+	if updated {
+		app.ask(Ask::Note {
+			title: say("Klips has updated itself", "Klips się zaktualizował").into(),
+			text: format!("{} {}", say("Version", "Wersja"), env!("CARGO_PKG_VERSION")),
+		});
+	}
 
-	let [open, clip, record, quit] = [(); 4].map(|()| MenuItem::new("", true, None));
+	let [open, clip, record, update, quit] =
+		[true, true, true, update::installed(), true].map(|on| MenuItem::new("", on, None));
 	let line = PredefinedMenuItem::separator();
-	let menu =
-		Menu::with_items(&[&open, &clip, &record, &line, &quit]).map_err(|e| e.to_string())?;
+	let menu = Menu::with_items(&[&open, &clip, &record, &line, &update, &quit])
+		.map_err(|e| e.to_string())?;
 	let tray = TrayIconBuilder::new()
 		.with_menu(Box::new(menu))
 		.with_menu_on_left_click(false)
@@ -252,10 +262,11 @@ fn start(hidden: bool, updated: bool) -> Result<(), String> {
 		.with_tooltip("Klips")
 		.build()
 		.map_err(|e| e.to_string())?;
-	let (open_id, clip_id, record_id, quit_id) = (
+	let (open_id, clip_id, record_id, update_id, quit_id) = (
 		open.id().clone(),
 		clip.id().clone(),
 		record.id().clone(),
+		update.id().clone(),
 		quit.id().clone(),
 	);
 	let menu_app = app.clone();
@@ -272,6 +283,9 @@ fn start(hidden: bool, updated: bool) -> Result<(), String> {
 			menu_app.ask(Ask::Clip { seconds });
 		} else if event.id == record_id {
 			menu_app.ask(Ask::Record);
+		} else if event.id == update_id {
+			let app = menu_app.clone();
+			thread::spawn(move || app.look_for_update());
 		} else if event.id == quit_id {
 			menu_app.send(Main::Quit);
 		}
@@ -321,6 +335,7 @@ fn start(hidden: bool, updated: bool) -> Result<(), String> {
 					shown = Some(state);
 					open.set_text(say("Open Klips", "Otwórz Klips"));
 					clip.set_text(say("Save clip", "Zapisz klip"));
+					update.set_text(say("Check for updates", "Sprawdź aktualizacje"));
 					quit.set_text(say("Quit", "Zakończ"));
 					let _ = tray.set_icon(Some(tray_icon(state.0)));
 					let _ = tray.set_tooltip(Some(match state {
@@ -335,10 +350,16 @@ fn start(hidden: bool, updated: bool) -> Result<(), String> {
 					});
 				}
 			}
-			Tao::UserEvent(Main::Update) => {
-				if window.is_none() && update::install(true) {
+			Tao::UserEvent(Main::Update { asked }) => {
+				if (asked || window.is_none()) && update::install(window.is_none()) {
+					window = None;
 					app.engine.finish();
 					*flow = ControlFlow::Exit;
+				} else if asked {
+					app.note(
+						say("The update did not work", "Aktualizacja się nie udała").into(),
+						say("Try again in a while.", "Spróbuj za jakiś czas.").into(),
+					);
 				}
 			}
 			Tao::UserEvent(Main::Quit) => {
@@ -390,6 +411,45 @@ impl App {
 			icon: game.map(|g| g.exe),
 			settings: self.engine.settings(),
 		});
+	}
+
+	/// From the menu. A recording or a clip on its way is never cut short.
+	fn look_for_update(&self) {
+		let old = format!("Klips {}", env!("CARGO_PKG_VERSION"));
+		self.note(
+			say("Looking for a new version", "Szukam nowej wersji").into(),
+			old.clone(),
+		);
+		let (title, text) = match update::look() {
+			Ok(Some(new)) => {
+				if !self.engine.busy() && self.sending.load(Ordering::SeqCst) == 0 {
+					return self.send(Main::Update { asked: true });
+				}
+				let wait = say(
+					"Klips is still recording or saving. Click again when it is done.",
+					"Klips jeszcze nagrywa albo zapisuje. Kliknij znowu, gdy skończy.",
+				);
+				let ready = say("is ready", "jest gotowy");
+				(format!("Klips {new} {ready}"), wait.to_string())
+			}
+			Ok(None) => (
+				say("You have the newest version", "Masz najnowszą wersję").into(),
+				old,
+			),
+			Err(_) => (
+				say(
+					"Cannot check for updates",
+					"Nie da się sprawdzić aktualizacji",
+				)
+				.into(),
+				say(
+					"Check the internet and try again.",
+					"Sprawdź internet i spróbuj jeszcze raz.",
+				)
+				.into(),
+			),
+		};
+		self.note(title, text);
 	}
 
 	fn noted(&self, result: std::io::Result<()>) {
@@ -844,7 +904,7 @@ fn tick(app: &App) {
 			&& !app.engine.busy()
 			&& app.sending.load(Ordering::SeqCst) == 0
 		{
-			app.send(Main::Update);
+			app.send(Main::Update { asked: false });
 		}
 		app.send(Main::Refresh);
 		if app.page_ready.load(Ordering::Relaxed) {

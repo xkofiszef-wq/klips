@@ -25,18 +25,23 @@ pub struct Note {
 
 const MOVE: f32 = 0.28;
 
-/// Notes are shown one after another on their own thread.
+/// Notes are shown one after another on their own thread. One that has been seen for a second makes room for the next.
 pub fn start() -> Sender<Note> {
 	let (sender, notes): (_, Receiver<Note>) = channel();
 	thread::spawn(move || {
-		for note in notes {
-			unsafe { show(&note) };
+		let mut next = None;
+		while let Some(note) = next.take().or_else(|| notes.recv().ok()) {
+			let mut waiting = || {
+				next = next.take().or_else(|| notes.try_recv().ok());
+				next.is_some()
+			};
+			unsafe { show(&note, &mut waiting) };
 		}
 	});
 	sender
 }
 
-unsafe fn show(note: &Note) {
+unsafe fn show(note: &Note, waiting: &mut dyn FnMut() -> bool) {
 	unsafe {
 		let scale = GetDpiForSystem() as f32 / 96.0 * note.settings.text_size as f32 / 100.0;
 		let px = |n: f32| (n * scale).round() as i32;
@@ -142,7 +147,7 @@ unsafe fn show(note: &Note) {
 			let pixels =
 				std::slice::from_raw_parts_mut(bits.cast::<[u8; 4]>(), (width * height) as usize);
 			round_corners(pixels, width as usize, 7.0 * scale);
-			slide(note, memory, width, height, px(18.0));
+			slide(note, memory, width, height, px(18.0), waiting);
 			SelectObject(memory, old);
 		}
 		DeleteObject(bitmap);
@@ -172,7 +177,14 @@ fn round_corners(pixels: &mut [[u8; 4]], width: usize, radius: f32) {
 	}
 }
 
-unsafe fn slide(note: &Note, picture: HDC, width: i32, height: i32, gap: i32) {
+unsafe fn slide(
+	note: &Note,
+	picture: HDC,
+	width: i32,
+	height: i32,
+	gap: i32,
+	waiting: &mut dyn FnMut() -> bool,
+) {
 	unsafe {
 		let class = wide("KlipsNote");
 		let mut kind: WNDCLASSW = std::mem::zeroed();
@@ -258,9 +270,12 @@ unsafe fn slide(note: &Note, picture: HDC, width: i32, height: i32, gap: i32) {
 		place(0.0);
 		ShowWindow(window, SW_SHOWNOACTIVATE);
 		let started = Instant::now();
-		let long = note.settings.popup_seconds as f32;
+		let mut long = note.settings.popup_seconds as f32;
 		loop {
 			let at = started.elapsed().as_secs_f32();
+			if at > 1.0 && at + MOVE < long && waiting() {
+				long = at + MOVE;
+			}
 			let part = (at / MOVE).min((long - at) / MOVE).clamp(0.0, 1.0);
 			let moving = at < MOVE + 0.05 || at > long - MOVE - 0.05;
 			if moving {
