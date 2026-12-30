@@ -208,7 +208,7 @@ function clipMenu(file, x, y) {
 	].filter(item => item === null || item));
 }
 function remove(file) {
-	ask('delete', { name: file.name });
+	ask('delete', { names: [file.name] });
 	if (playing?.name === file.name) closePlayer();
 }
 /** A line to type in, at the end of a menu. */
@@ -308,6 +308,29 @@ function thumb(file) {
 	node.onpointerleave = () => { node.style.removeProperty('--at'); node.style.removeProperty('--part'); };
 	return node;
 }
+/** Several files at once: a click on a card picks it, and one button moves them all to the Recycle Bin. */
+let picked = null; // names, or null when a click opens a clip
+const chosen = () => listed().filter(f => picked.has(f.name));
+function startPicking(on) {
+	picked = on ? new Set() : null;
+	showLibrary();
+	(on ? $('.open', $('#library')) : $('#pick'))?.focus({ focusVisible: false });
+}
+function pickBar() {
+	const list = chosen(), all = listed(), whole = list.length === all.length;
+	$('#heading').replaceChildren(
+		el('h1', {}, list.length ? t('Selected: {0}', list.length) : t('Click what you want to delete')),
+		list.length ? el('span.facts', {}, size(weight(list))) : '');
+	$('#picking').replaceChildren(
+		el('button.act', { onclick: () => { picked = new Set(whole ? [] : all.map(f => f.name)); showLibrary(); $('#picking button').focus({ focusVisible: false }); } }, t(whole ? 'Select none' : 'Select all')),
+		el('button.act', { onclick: () => startPicking(false) }, t('Cancel')),
+		el('button.act.main', { disabled: !list.length, onclick: () => {
+			const names = list.map(f => f.name);
+			ask('delete', { names });
+			disk.files = disk.files.filter(f => !names.includes(f.name));
+			startPicking(false);
+		} }, icon('trash'), t('Move to the Recycle Bin')));
+}
 function card(file, byDay) {
 	const facts = about(file), ready = file.duration !== undefined;
 	const isNew = !firstList && ready && !known.has(file.name);
@@ -315,12 +338,19 @@ function card(file, byDay) {
 	const picture = thumb(file);
 	if (ready && file.kind !== 'screenshot') picture.append(el('span.long', {}, file.kind === 'recording' && el('i'), clock(file.duration)));
 	const own = !facts.title.startsWith(file.game) && file.game;
-	const open = el('button.open', { onclick: () => openPlayer(file, picture), 'aria-label': `${facts.title}, ${when(facts)}` }, picture,
+	const choose = () => {
+		picked.delete(file.name) || picked.add(file.name);
+		open.ariaPressed = String(picked.has(file.name));
+		pickBar();
+	};
+	const open = el('button.open', { onclick: () => picked ? choose() : openPlayer(file, picture), 'aria-pressed': picked && String(picked.has(file.name)), 'aria-label': `${facts.title}, ${when(facts)}` }, picture,
 		el('b', {}, facts.title), el('span.facts', {}, [own, byDay ? facts.time : when(facts), size(file.size)].filter(Boolean).join('  ·  ')));
 	const more = el('button.more', { 'aria-label': t('More'), 'data-tip': t('More'), onclick: () => { const box = more.getBoundingClientRect(); clipMenu(file, box.left, box.bottom + 4); } }, icon('more'));
-	const node = el(`div.card${ready ? '' : '.loading'}${isNew ? '.new' : ''}`, {}, open, more);
+	if (picked) picture.append(el('span.tick', {}, icon('check')));
+	const node = el(`div.card${ready ? '' : '.loading'}${isNew ? '.new' : ''}`, {}, open, !picked && more);
 	node.oncontextmenu = e => {
 		e.preventDefault();
+		if (picked) return;
 		const box = node.getBoundingClientRect(), keyboard = !e.clientX && !e.clientY;
 		clipMenu(file, keyboard ? box.left + 20 : e.clientX, keyboard ? box.top + 20 : e.clientY);
 	};
@@ -362,17 +392,22 @@ function showLibrary() {
 
 	// The heading says what this is and how much of it there is.
 	const heading = $('#heading'), typing = heading.contains(document.activeElement) && document.activeElement.matches('input');
-	if (!typing) {
+	$('#picking').hidden = !picked;
+	if (picked) pickBar();
+	else if (!typing) {
 		const name = !clips ? t(view === 'games' ? 'Games' : 'Albums') : album ? null : only?.game != null ? only.game || t('Other') : t('Library');
 		const facts = clips ? `${files(list.length)}  ·  ${size(weight(list))}` : '';
 		heading.replaceChildren(
 			...(only ? [square('back', t('Back'), () => visit(only.album != null ? 'albums' : 'games'))] : []),
 			name != null ? el('h1', {}, name) : el('input.title', { value: album.name, 'aria-label': t('Name of the album'), maxLength: 60, spellcheck: false, onkeydown: e => { if (e.key === 'Enter') e.target.blur(); }, onchange: e => renameAlbum(album, e.target.value.trim()) }),
 			facts && el('span.facts', {}, list.length ? facts : ''),
-			...(album ? [square('trash', t('Remove the album, keep the clips'), () => { sendAlbums(disk.albums.filter(a => a !== album)); visit('albums'); toast({ text: t('Album removed, the clips stay'), good: true }); })] : []),
+			...(album ? [square('x', t('Remove the album, keep the clips'), () => { sendAlbums(disk.albums.filter(a => a !== album)); visit('albums'); toast({ text: t('Album removed, the clips stay'), good: true }); })] : []),
 			...(view === 'albums' ? [el('button.act', { onclick: newAlbum }, icon('plus'), t('New album'))] : []));
 	}
-	$('#kinds').hidden = $('#sort').hidden = !clips;
+	$('#kinds').hidden = $('#sort').hidden = !clips || !!picked;
+	$('.search').hidden = !!picked;
+	$('#pick').hidden = !clips || !!picked || !list.length;
+	$('#pick').ariaLabel = $('#pick').dataset.tip = t('Delete several files');
 	$('#kinds').ariaLabel = t('Show');
 	$('#kinds').replaceChildren(...[['all', 'All'], ['clip', 'Clips'], ['recording', 'Recordings'], ['screenshot', 'Screenshots']].map(([id, name]) =>
 		el('button', { role: 'radio', 'aria-checked': String(kind === id), onclick: () => { kind = id; showLibrary(); } }, t(name))));
@@ -1188,6 +1223,7 @@ $('#settings').onscroll = spot;
 
 function go(next) {
 	view = next;
+	picked = null;
 	const shelf = next === 'library' || next === 'games' || next === 'albums';
 	$('#library').hidden = $('#tools').hidden = !shelf;
 	$('#player').hidden = next !== 'player';
@@ -1211,6 +1247,7 @@ function visit(next, narrowed = null, search = '') {
 	});
 }
 $('#search').oninput = e => { words = e.target.value.trim().toLowerCase(); showLibrary(); };
+$('#pick').onclick = () => startPicking(true);
 $('#sort').onchange = e => { localStorage.sort = e.target.value; showLibrary(); };
 addEventListener('keydown', e => {
 	if (e.key === 'f' && e.ctrlKey) {
@@ -1219,6 +1256,7 @@ addEventListener('keydown', e => {
 	}
 	if (e.target.closest?.('input, select, dialog, #menu')) return;
 	const player = $('#player');
+	if (e.key === 'Escape' && picked) return startPicking(false);
 	if (e.key === 'Escape') return view === 'player' ? closePlayer() : only && visit(only.album != null ? 'albums' : 'games');
 	if (view !== 'player') return;
 	if (e.key === ' ' && !e.target.closest('button')) { e.preventDefault(); player.toggle?.(); }

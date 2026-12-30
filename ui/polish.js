@@ -17,6 +17,8 @@ const POLISH = {
 	'Copy link ({0} h left)': 'Kopiuj link (jeszcze {0} h)', 'Delete link': 'Usuń link', 'Sending the clip': 'Wysyłam klip',
 	'Your name': 'Twoja nazwa', 'Shown next to clips you share. Empty means no name.': 'Widać ją przy klipach, które wysyłasz. Puste pole to brak nazwy.',
 	'Cancel': 'Anuluj', 'More': 'Więcej',
+	'Delete several files': 'Usuń kilka plików', 'Click what you want to delete': 'Kliknij, co chcesz usunąć', 'Selected: {0}': 'Zaznaczone: {0}',
+	'Select all': 'Zaznacz wszystko', 'Select none': 'Odznacz wszystko',
 
 	'edited': 'po edycji', 'Today': 'Dzisiaj', 'Yesterday': 'Wczoraj', 'Other': 'Inne', 'Back': 'Wróć',
 	'Name of the album': 'Nazwa albumu', 'Remove the album, keep the clips': 'Usuń album, zostaw klipy',

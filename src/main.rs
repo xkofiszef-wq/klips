@@ -81,7 +81,7 @@ enum Ask {
 		name: String,
 	},
 	Delete {
-		name: String,
+		names: Vec<String>,
 	},
 	Rename {
 		name: String,
@@ -402,6 +402,43 @@ impl App {
 		self.show_files();
 	}
 
+	/// Moves files to the Recycle Bin and says once how it went.
+	fn delete(&self, names: &[String]) {
+		let settings = self.engine.settings();
+		let (gone, left): (Vec<_>, Vec<_>) = names
+			.iter()
+			.partition(|name| library::path(&settings, name).is_some_and(|f| system::recycle(&f)));
+		let links: Vec<_> = gone.iter().filter_map(|n| library::link(n)).collect();
+		for name in &gone {
+			library::forget(name);
+		}
+		let number = |list: &[&String]| match names.len() {
+			1 => String::new(),
+			_ => format!(": {}", list.len()),
+		};
+		if !gone.is_empty() {
+			let text = say("Moved to the Recycle Bin", "Przeniesiono do kosza");
+			self.toast(&format!("{text}{}", number(&gone)), true);
+		}
+		if !left.is_empty() {
+			let (text, why) = (
+				say("Not deleted", "Nie usunięto"),
+				say(
+					"Another program may be using this file.",
+					"Może inny program używa tego pliku.",
+				),
+			);
+			self.toast(&format!("{text}{}. {why}", number(&left)), false);
+		}
+		self.show_files();
+		for link in links {
+			if let Err(e) = link::remove(&link) {
+				let text = say("The link still works.", "Link nadal działa.");
+				self.toast(&format!("{link}: {text} {e}"), false);
+			}
+		}
+	}
+
 	fn show_files(&self) {
 		let settings = self.engine.settings();
 		let (free, total) = system::disk_space(&settings.folder);
@@ -569,37 +606,10 @@ fn answer(app: &Arc<App>, questions: mpsc::Receiver<Ask>) {
 			}
 			Ask::Reveal { name } => with_file(app, file(&name), system::show_in_folder),
 			Ask::Play { name } => with_file(app, file(&name), system::open),
-			Ask::Delete { name } => {
-				if file(&name).is_some_and(|f| system::recycle(&f)) {
-					if let Some(link) = library::link(&name) {
-						let app = app.clone();
-						thread::spawn(move || {
-							if let Err(e) = link::remove(&link) {
-								app.toast(
-									&format!(
-										"{link}: {} {e}",
-										say("The link still works.", "Link nadal działa.")
-									),
-									false,
-								);
-							}
-						});
-					}
-					library::forget(&name);
-					app.toast(
-						say("Moved to the Recycle Bin", "Przeniesiono do kosza"),
-						true,
-					);
-				} else {
-					app.toast(
-						say(
-							"Not deleted. Another program may be using this file.",
-							"Nie usunięto. Może inny program używa tego pliku.",
-						),
-						false,
-					);
-				}
-				app.show_files();
+			Ask::Delete { names } => {
+				let app = app.clone();
+				// Many files take a while, and a clip key must not wait for them.
+				thread::spawn(move || app.delete(&names));
 			}
 			Ask::Copy { name } => with_file(app, file(&name), |f| {
 				if system::copy_file(f) {
