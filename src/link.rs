@@ -86,7 +86,13 @@ pub fn remove(link: &str) -> Result<(), String> {
 	ask("DELETE", link, None, &[]).map(|_| ())
 }
 
-/// curl comes with Windows. The key goes in through its input, so other programs cannot see it.
+/// curl comes with Windows.
+pub fn curl() -> std::process::Command {
+	let system = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+	command(format!(r"{system}\System32\curl.exe"))
+}
+
+/// The key goes in through the input of curl, so other programs cannot see it.
 fn ask(method: &str, to: &str, file: Option<&Path>, more: &[String]) -> Result<String, String> {
 	let mut words = String::new();
 	let mut add = |name: &str, value: &str| {
@@ -103,8 +109,7 @@ fn ask(method: &str, to: &str, file: Option<&Path>, more: &[String]) -> Result<S
 	if let Some(file) = file {
 		add("upload-file", &file.to_string_lossy());
 	}
-	let system = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
-	let mut curl = command(format!(r"{system}\System32\curl.exe"))
+	let mut curl = curl()
 		.args([
 			"-q",
 			"-sS",

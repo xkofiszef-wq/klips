@@ -121,6 +121,10 @@ Section Uninstall
 	Delete "$INSTDIR\ffmpeg-readme.txt"
 	Delete "$INSTDIR\archivo-license.txt"
 	Delete "$INSTDIR\uninstall.exe"
+	Delete "$INSTDIR\klips.new.exe"
+	Delete "$INSTDIR\klips.new.txt"
+	Delete "$INSTDIR\klips.old.exe"
+	Delete "$INSTDIR\klips.bad.txt"
 	RMDir "$INSTDIR"
 	Delete "$SMPROGRAMS\Klips.lnk"
 	Delete "$DESKTOP\Klips.lnk"
@@ -139,6 +143,7 @@ Section Uninstall
 		Delete "$LOCALAPPDATA\Klips\sound.wav"
 		Delete "$LOCALAPPDATA\Klips\klips.log"
 		RMDir /r "$LOCALAPPDATA\Klips\strips"
+		RMDir /r "$LOCALAPPDATA\Klips\sounds"
 		RMDir /r "$LOCALAPPDATA\Klips\webview"
 		RMDir "$LOCALAPPDATA\Klips"
 	keep:

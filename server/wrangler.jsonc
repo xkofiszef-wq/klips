@@ -1,5 +1,5 @@
 {
-	// The page at klips-gg.pages.dev. Only the separate Cloudflare account, never the one of AIO PvP:
+	// The page at klips-gg.pages.dev. Only with its own Cloudflare account:
 	// CLOUDFLARE_ACCOUNT_ID=5428cb534e687636c7f2997dd1f8e64e wrangler pages deploy --branch main --profile klips
 	"name": "klips-gg",
 	"pages_build_output_dir": "./public",

@@ -23,7 +23,15 @@ It runs on 64-bit Windows 10 and 11. The program is written in Rust, ffmpeg does
 
 ## Install
 
-Run `Klips-Setup-<version>.exe`. It brings its own ffmpeg and does not need an administrator. The installer is not signed, so Windows may warn about it.
+Download [Klips-Setup.exe](https://github.com/xkofiszef-wq/klips/releases/latest/download/Klips-Setup.exe) and run it. It brings its own ffmpeg and does not need an administrator. The installer is not signed, so Windows may warn about it.
+
+## Updates
+
+An installed Klips (0.5.0 or newer) updates itself. It asks GitHub for a new version a minute after the start and then every 6 hours, and installs it when the window is closed and nothing is being captured. If you capture the whole screen all the time, the new version goes in the next time Klips starts.
+
+Every version is signed, and Klips refuses a file with a wrong signature. If the new version does not start, the old one comes back. ffmpeg is not part of these updates.
+
+## Keys
 
 | Key | What happens |
 | --- | --- |
@@ -75,6 +83,8 @@ winget install NSIS.NSIS
 .\installer\build.ps1
 ```
 
+To publish a version, change the number in `Cargo.toml`, run `build.ps1` and then `node installer/publish.js`, which signs it and says what to do next. Only the owner of the key can do that.
+
 Run the tests with `cargo test`. Set `KLIPS_DATA` to an empty folder to try Klips without touching your own settings.
 
 ## The page with the clips
@@ -94,7 +104,7 @@ The storage limits and the number of days are in `server/wrangler.jsonc`. If you
 
 | Folder | What is inside |
 | --- | --- |
-| `src/` | The program. `recorder.rs` runs ffmpeg, `audio.rs` collects the sound, `games.rs` notices games |
+| `src/` | The program. `recorder.rs` runs ffmpeg, `audio.rs` collects the sound, `games.rs` notices games, `update.rs` brings new versions |
 | `ui/` | The window. Polish texts are in `polish.js` |
 | `server/` | The site and the links |
 | `installer/` | The installer and the icons |

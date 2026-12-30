@@ -476,7 +476,7 @@ impl Engine {
 		result
 	}
 
-	fn busy(&self) -> bool {
+	pub fn busy(&self) -> bool {
 		self.is_recording() || self.jobs.load(Ordering::SeqCst) > 0
 	}
 

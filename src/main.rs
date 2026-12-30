@@ -12,6 +12,7 @@ mod popup;
 mod recorder;
 mod settings;
 mod system;
+mod update;
 mod window;
 
 use edit::Edit;
@@ -21,7 +22,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use settings::Settings;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -44,6 +45,8 @@ enum Main {
 	Refresh,
 	/// The theme, the language or the text size changed.
 	Look,
+	/// A new version waits and nobody needs Klips right now.
+	Update,
 	Quit,
 }
 
@@ -137,21 +140,41 @@ struct App {
 	asks: Mutex<Sender<Ask>>,
 	/// The window is open and its page has loaded.
 	page_ready: AtomicBool,
+	/// Links on their way to the server.
+	sending: AtomicUsize,
 	notes: Mutex<Sender<popup::Note>>,
 }
 
 fn main() {
-	if let Err(problem) = start() {
+	let words: Vec<String> = std::env::args().skip(1).collect();
+	let has = |word: &str| words.iter().any(|w| w == word);
+	let after = |word: &str| (words.iter().skip_while(|w| *w != word)).nth(1);
+	if has("--check") {
+		let right = after("--check").is_some_and(|v| v == env!("CARGO_PKG_VERSION"));
+		std::process::exit(if right { 0 } else { 1 });
+	}
+	if let Some(pid) = after("--watch").and_then(|p| p.parse().ok()) {
+		return update::watch(pid, has("--hidden"));
+	}
+	let updated = has("--updated");
+	if let Err(problem) = start(has("--hidden"), updated) {
+		system::log(&problem);
+		// The old version waits for this and comes back.
+		if updated {
+			std::process::exit(1);
+		}
 		system::error_box(&problem);
 	}
 }
 
-fn start() -> Result<(), String> {
+fn start(hidden: bool, updated: bool) -> Result<(), String> {
 	system::start_log().map_err(|e| format!("Cannot write the log: {e}"))?;
-	let hidden = std::env::args().any(|a| a == "--hidden");
 	let Some(second_start) = only_one() else {
 		return Ok(());
 	};
+	if update::install(hidden) {
+		return Ok(());
+	}
 	let settings = Settings::load();
 	system::speak(settings.language);
 	system::ffmpeg().arg("-version").output().map_err(|_| {
@@ -193,6 +216,7 @@ fn start() -> Result<(), String> {
 		main: Mutex::new(event_loop.create_proxy()),
 		asks: Mutex::new(asks),
 		page_ready: AtomicBool::new(false),
+		sending: AtomicUsize::new(0),
 		notes: Mutex::new(popup::start()),
 	});
 
@@ -202,6 +226,7 @@ fn start() -> Result<(), String> {
 	thread::spawn(move || answer(&worker, questions));
 	let ticker = app.clone();
 	thread::spawn(move || tick(&ticker));
+	thread::spawn(move || update::run(updated));
 	let opener = app.clone();
 	thread::spawn(move || {
 		while unsafe { WaitForSingleObject(second_start as _, INFINITE) } == 0 {
@@ -307,6 +332,12 @@ fn start() -> Result<(), String> {
 					});
 				}
 			}
+			Tao::UserEvent(Main::Update) => {
+				if window.is_none() && update::install(true) {
+					app.engine.finish();
+					*flow = ControlFlow::Exit;
+				}
+			}
 			Tao::UserEvent(Main::Quit) => {
 				window = None;
 				app.engine.finish();
@@ -387,6 +418,7 @@ impl App {
 				"taken": taken,
 				"monitors": self.engine.monitors,
 				"encoders": self.engine.encoders.get(),
+				"version": env!("CARGO_PKG_VERSION"),
 			}),
 		);
 	}
@@ -587,6 +619,7 @@ fn answer(app: &Arc<App>, questions: mpsc::Receiver<Ask>) {
 			}),
 			Ask::Link { name, title, game } => with_file(app, file(&name), |f| {
 				let (app, f, settings) = (app.clone(), f.to_path_buf(), settings.clone());
+				app.sending.fetch_add(1, Ordering::SeqCst);
 				thread::spawn(move || {
 					let made: Result<String, String> = library::link(&name).map_or_else(
 						|| {
@@ -596,6 +629,7 @@ fn answer(app: &Arc<App>, questions: mpsc::Receiver<Ask>) {
 						},
 						Ok,
 					);
+					app.sending.fetch_sub(1, Ordering::SeqCst);
 					match made {
 						Ok(link) => {
 							let copied = system::copy_text(&link);
@@ -787,6 +821,14 @@ fn tick(app: &App) {
 					});
 				}
 			}
+		}
+		if round.is_multiple_of(50)
+			&& update::ready()
+			&& !app.engine.is_live()
+			&& !app.engine.busy()
+			&& app.sending.load(Ordering::SeqCst) == 0
+		{
+			app.send(Main::Update);
 		}
 		app.send(Main::Refresh);
 		if app.page_ready.load(Ordering::Relaxed) {

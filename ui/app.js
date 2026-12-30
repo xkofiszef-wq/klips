@@ -1104,6 +1104,7 @@ function sections() {
 		]],
 		['klips', 'power', t('Start'), [
 			toggle('autostart', t('Start with Windows'), t('Klips waits in the tray, next to the clock.')),
+			row(t('Version {0}', around.version), t('New versions come on their own, when this window is closed and nothing is being recorded.')),
 		]],
 	];
 }

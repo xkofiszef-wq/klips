@@ -16,4 +16,8 @@ New-Item -ItemType Directory -Force "$PWD\target" | Out-Null
 $out = "$PWD\target\Klips-Setup-$version.exe"
 & $nsis /V2 /WX /INPUTCHARSET UTF8 "/DOUT=$out" "/DVERSION=$version" "/DEXE=$target\x86_64-pc-windows-msvc\release\klips.exe" "/DFFMPEG=$ffmpeg" '/DGONE=Software\Microsoft\Windows\CurrentVersion\Uninstall\Klips' "$PSScriptRoot\klips.nsi"
 if ($LASTEXITCODE) { throw 'NSIS failed' }
+# Every installed Klips updates itself with this one, after publish.js signs it.
+New-Item -ItemType Directory -Force "$PWD\target\release-$version" | Out-Null
+Copy-Item "$target\x86_64-pc-windows-msvc\release\klips.exe" "$PWD\target\release-$version\klips-$version.exe"
+Copy-Item $out "$PWD\target\release-$version\Klips-Setup.exe"
 Get-Item $out | Select-Object Name, @{ Name = 'MB'; Expression = { [math]::Round($_.Length / 1MB, 1) } }
