@@ -16,6 +16,8 @@ It runs on 64-bit Windows 10 and 11. The program is written in Rust, ffmpeg does
 - Records at up to 144 FPS in H.264 or HEVC. The graphics card does the work (NVIDIA, AMD or Intel, but only NVIDIA has been tried so far), or the processor when the card cannot.
 - Puts sound on separate tracks: everything together, the computer, the microphone and Discord.
 - Cuts parts out of a clip, changes its speed, volume and shape, and saves the result as a copy.
+- Mutes the computer, the microphone or Discord in a clip you already have, if it was recorded with separate tracks.
+- Keeps people, tags, albums and bookmarks for each clip. The search finds people and tags too.
 - Makes a link to a clip in one click, for clips up to 95 MB. Links stop working after 3 days.
 - Plays a sound of your choice after saving. That sound never ends up in a clip.
 
@@ -40,6 +42,20 @@ Track 1 has everything, because most players only play the first one. The rest a
 | Off | Computer | Discord | |
 
 While Discord is open, Klips records every other program on its own. A program that has just started making sound can lose its first 2 seconds that way.
+
+In the editor, the speaker button shows these parts and lets you turn each one off. A saved copy keeps every track in its place, but the ones you turned off are silent.
+
+## Keys in the editor
+
+| Key | What happens |
+| --- | --- |
+| Space | Plays and stops |
+| Left, Right | Jumps 5 seconds |
+| Page Up, Page Down | Opens the clip before or after this one |
+| B | Adds a bookmark, or removes the one under the white line |
+| M | Mutes the player |
+| S, Delete | Splits the clip, takes a part out |
+| Ctrl and the mouse wheel | Zooms the timeline |
 
 ![Cutting a clip](server/public/editor.webp)
 

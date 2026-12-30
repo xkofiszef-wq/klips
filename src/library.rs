@@ -23,6 +23,8 @@ pub struct Details {
 	pub height: u32,
 	codec: String,
 	frames: u32,
+	/// Sound tracks. Not optional: notes from before it are made again.
+	sounds: usize,
 }
 
 /// What the files themselves cannot tell: albums, and the game of a renamed file.
@@ -49,6 +51,45 @@ struct About {
 	/// Milliseconds since 1970.
 	#[serde(default)]
 	link_until: u64,
+	#[serde(flatten)]
+	labels: Labels,
+}
+
+/// What the user wrote about a clip.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Labels {
+	#[serde(skip_serializing_if = "Vec::is_empty")]
+	people: Vec<String>,
+	#[serde(skip_serializing_if = "Vec::is_empty")]
+	tags: Vec<String>,
+	/// Bookmarks, in seconds from the start.
+	#[serde(skip_serializing_if = "Vec::is_empty")]
+	marks: Vec<f64>,
+}
+
+impl Labels {
+	fn tidy(mut self) -> Self {
+		for list in [&mut self.people, &mut self.tags] {
+			let mut seen = Vec::new();
+			list.retain_mut(|word| {
+				*word = word
+					.trim()
+					.trim_start_matches('#')
+					.chars()
+					.take(60)
+					.collect();
+				let lower = word.to_lowercase();
+				let new = !word.is_empty() && !seen.contains(&lower);
+				seen.push(lower);
+				new
+			});
+		}
+		self.marks.retain(|m| m.is_finite() && *m >= 0.0);
+		self.marks.sort_by(f64::total_cmp);
+		self.marks.dedup();
+		self
+	}
 }
 
 impl Notes {
@@ -58,6 +99,7 @@ impl Notes {
 			recording: kind(name) == Some("recording"),
 			link: None,
 			link_until: 0,
+			labels: Labels::default(),
 		});
 		if about.link_until < now() {
 			about.link = None;
@@ -101,14 +143,15 @@ fn log_problem(result: io::Result<()>) {
 	}
 }
 
-/// An edited copy belongs to the same game as the original.
+/// An edited copy belongs to the same game as the original. Its bookmarks would point at other moments.
 pub fn edited(from: &str, new: &str) {
 	log_problem(change_notes(|notes| {
-		let about = About {
+		let mut about = About {
 			recording: false,
 			link: None,
 			..notes.about(from)
 		};
+		about.labels.marks.clear();
 		notes.files.insert(new.into(), about);
 	}));
 }
@@ -117,6 +160,16 @@ pub fn set_game(name: &str, game: &str) -> io::Result<()> {
 	change_notes(|notes| {
 		let about = About {
 			game: game.trim().into(),
+			..notes.about(name)
+		};
+		notes.files.insert(name.into(), about);
+	})
+}
+
+pub fn set_labels(name: &str, labels: Labels) -> io::Result<()> {
+	change_notes(|notes| {
+		let about = About {
+			labels: labels.tidy(),
 			..notes.about(name)
 		};
 		notes.files.insert(name.into(), about);
@@ -160,6 +213,9 @@ pub struct Item {
 	game: String,
 	link: Option<String>,
 	link_until: u64,
+	people: Vec<String>,
+	tags: Vec<String>,
+	marks: Vec<f64>,
 	#[serde(skip)]
 	in_album: bool,
 	size: u64,
@@ -224,6 +280,9 @@ pub fn list(settings: &Settings) -> Vec<Item> {
 				game: about.game,
 				link: about.link,
 				link_until: about.link_until,
+				people: about.labels.people,
+				tags: about.labels.tags,
+				marks: about.labels.marks,
 				size: meta.len(),
 				details: details.and_then(|d| serde_json::from_slice(&d).ok()),
 				modified,
@@ -250,6 +309,47 @@ fn cache(name: &str, modified: u64, extension: &str) -> PathBuf {
 pub fn strip(settings: &Settings, name: &str) -> Option<PathBuf> {
 	let meta = path(settings, name)?.metadata().ok()?;
 	Some(cache(name, modified(&meta), "jpg")).filter(|f| f.is_file())
+}
+
+/// One sound track of a clip as its own file, once `split_sounds` made it.
+pub fn sound(settings: &Settings, name: &str, track: usize) -> Option<PathBuf> {
+	let meta = path(settings, name)?.metadata().ok()?;
+	let file = format!("{track} {} {name}", modified(&meta));
+	Some(system::data_folder().join("sounds").join(file))
+}
+
+/// The player can only play the first track, so the others become files of their own. Only the last clip keeps them.
+pub fn split_sounds(settings: &Settings, name: &str) -> io::Result<()> {
+	static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+	let _turn = ONE_AT_A_TIME.lock();
+	let gone = || io::Error::from(io::ErrorKind::NotFound);
+	let file = path(settings, name).ok_or_else(gone)?;
+	let many = streams(&file).iter().filter(|s| *s == "audio").count();
+	let wanted: Vec<PathBuf> = (1..many).filter_map(|t| sound(settings, name, t)).collect();
+	let folder = system::data_folder().join("sounds");
+	fs::create_dir_all(&folder)?;
+	for old in fs::read_dir(&folder)?.flatten() {
+		if !wanted.contains(&old.path()) {
+			let _ = fs::remove_file(old.path());
+		}
+	}
+	if wanted.is_empty() || wanted.iter().all(|f| f.is_file()) {
+		return Ok(());
+	}
+	let mut command = ffmpeg();
+	command.arg("-y").arg("-i").arg(&file);
+	for (i, sound) in wanted.iter().enumerate() {
+		command.args(["-map", &format!("0:a:{}", i + 1), "-c", "copy"]);
+		command.arg(sound);
+	}
+	if command.status()?.success() {
+		return Ok(());
+	}
+	// Half a file would look finished the next time.
+	for sound in wanted {
+		let _ = fs::remove_file(sound);
+	}
+	Err(io::Error::other("ffmpeg failed"))
 }
 
 /// Makes what is missing, newest first. Calls `made` after each one.
@@ -390,6 +490,7 @@ fn details(text: &str) -> Details {
 			.find(|t| t != "audio")
 			.unwrap_or_default(),
 		frames: 0,
+		sounds: tracks(text).iter().filter(|t| *t == "audio").count(),
 	}
 }
 
@@ -516,11 +617,37 @@ mod tests {
 			game: String::new(),
 			link: None,
 			link_until: 0,
+			people: Vec::new(),
+			tags: Vec::new(),
+			marks: Vec::new(),
 			in_album: false,
 			size,
 			modified: 0,
 			details: None,
 		}
+	}
+
+	#[test]
+	fn labels_are_tidy_and_old_notes_still_load() {
+		let old = r#"{"albums":[{"name":"Best","files":["a.mp4"]}],"files":{"a.mp4":{"game":"Roblox","recording":false}}}"#;
+		let mut notes: Notes = serde_json::from_str(old).unwrap();
+		assert_eq!(notes.about("a.mp4").labels, Labels::default());
+		assert!(notes.in_album("a.mp4"));
+
+		let words = |list: &[&str]| list.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+		let labels = Labels {
+			people: words(&[" Ola ", "ola", ""]),
+			tags: words(&["#pvp", "PvP", "#"]),
+			marks: vec![7.5, f64::NAN, 2.0, 7.5, -1.0],
+		};
+		notes.files.get_mut("a.mp4").unwrap().labels = labels.tidy();
+		let again: Notes = serde_json::from_str(&serde_json::to_string(&notes).unwrap()).unwrap();
+		let labels = again.about("a.mp4").labels;
+		assert_eq!(
+			(labels.people, labels.tags),
+			(words(&["Ola"]), words(&["pvp"]))
+		);
+		assert_eq!(labels.marks, [2.0, 7.5]);
 	}
 
 	#[test]

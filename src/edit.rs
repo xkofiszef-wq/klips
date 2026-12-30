@@ -13,6 +13,9 @@ pub struct Edit {
 	shape: Shape,
 	/// Where the shape sits when it is narrower than the picture: 0 is left, 1 is right.
 	place: f64,
+	/// Sound tracks to leave out: 1 is the first one after the mix of everything.
+	#[serde(default)]
+	silent: Vec<usize>,
 }
 
 #[derive(Clone, Copy, PartialEq, Deserialize)]
@@ -73,8 +76,21 @@ impl Edit {
 			graph += &format!("setpts=PTS/{},fps=source_fps,", self.speed);
 		}
 		graph += "setsar=1[v]";
+		let mut from = "pa";
+		if tracks > 1 && !self.silent.is_empty() {
+			// The mix is made again from what is left. A silent track stays, so the order of the tracks never changes.
+			graph += ";[pa0]anullsink";
+			for t in 1..tracks {
+				let on = !self.silent.contains(&t) as u8;
+				graph += &format!(";[pa{t}]volume={on},asplit[left{t}][mix{t}]");
+			}
+			graph += ";";
+			graph.extend((1..tracks).map(|t| format!("[mix{t}]")));
+			graph += &format!("amix=inputs={}:normalize=0[left0]", tracks - 1);
+			from = "left";
+		}
 		for t in 0..tracks {
-			graph += &format!(";[pa{t}]volume={}", self.volume as f64 / 100.0);
+			graph += &format!(";[{from}{t}]volume={}", self.volume as f64 / 100.0);
 			if self.speed != 1.0 {
 				// atempo goes down to 0.5, so slower takes two steps.
 				if self.speed < 0.5 {
@@ -109,12 +125,26 @@ mod tests {
 			volume: 50,
 			shape: Shape::Tall,
 			place: 0.5,
+			silent: vec![],
 		};
 		assert!(edit.is_sane());
 		let line = edit.arguments(Path::new("a.mp4"), 1).join(" ");
 		assert!(line.starts_with("-ss 1 -t 1 -i a.mp4 -ss 3.5 -t 1.5 -i a.mp4 "));
 		assert!(line.contains("[0:v:0][0:a:0][1:v:0][1:a:0]concat=n=2:v=1:a=1[pv][pa0];"));
 		assert!(line.contains("[pa0]volume=0.5,atempo=2[a0]"));
+		let no_mic = Edit {
+			silent: vec![2],
+			..edit.clone()
+		};
+		let line = no_mic.arguments(Path::new("a.mp4"), 4).join(" ");
+		assert!(
+			line.contains("[pa1]volume=1,asplit[left1][mix1];[pa2]volume=0,asplit[left2][mix2];")
+		);
+		assert!(
+			line.contains("[mix1][mix2][mix3]amix=inputs=3:normalize=0[left0];[left0]volume=0.5")
+		);
+		let line = no_mic.arguments(Path::new("a.mp4"), 1).join(" ");
+		assert!(!line.contains("amix"));
 		let slow = Edit {
 			speed: 0.25,
 			..edit.clone()

@@ -64,6 +64,7 @@ let state = { live: false, buffered: 0, game: null, waiting: false, recording: n
 let view = 'library', kind = 'all', words = '';
 let only = null; // { game } or { album }: what the library is narrowed to
 let playing = null; // the file in the player
+let quiet = false; // the player makes no sound; the copy keeps its own volume
 
 /* ---------- The bar ---------- */
 
@@ -193,7 +194,7 @@ function clipMenu(file, x, y) {
 	openMenu(x, y, [
 		[shot ? 'library' : 'scissors', t(shot ? 'Open' : 'Play and edit'), () => openPlayer(file)],
 		['copy', t('Copy file'), () => ask('copy', { name: file.name })],
-		!shot && ['link', file.link ? t('Copy link ({0} h left)', Math.max(0, Math.floor((file.link_until - Date.now()) / 36e5))) : t('Create link'), () => makeLink(file)],
+		!shot && ['link', linkName(file), () => makeLink(file)],
 		!!file.link && ['x', t('Delete link'), () => ask('unlink', { name: file.name })],
 		null,
 		['albums', t('Add to album'), () => albumMenu(file, x, y), { stay: true, into: true }],
@@ -248,6 +249,7 @@ function putInAlbum(file, name, inside) {
 	}
 	sendAlbums(albums);
 }
+const linkName = file => file.link ? t('Copy link ({0} h left)', Math.max(0, Math.floor((file.link_until - Date.now()) / 36e5))) : t('Create link');
 function makeLink(file) {
 	const go = () => {
 		localStorage.linksKnown = 1;
@@ -255,6 +257,8 @@ function makeLink(file) {
 		const { title } = about(file);
 		ask('link', { name: file.name, title, game: title.startsWith(file.game) ? '' : file.game });
 	};
+	// A link shows the file itself, so a voice that is only muted here would still be heard there.
+	if (!file.link && playing?.name === file.name && $('#player').unsaved?.()) return toast({ text: t('The link would show the clip without your changes. Save a copy first.'), good: false });
 	if (localStorage.linksKnown || file.link) return go();
 	const box = el('dialog', { onclose: () => box.remove() },
 		el('h2', {}, t('Create link')),
@@ -341,15 +345,20 @@ const ORDER = {
 };
 const fits = text => text.toLowerCase().includes(words);
 const inside = album => disk.files.filter(f => album.files.includes(f.name));
+const order = () => SORTS[localStorage.sort] ? localStorage.sort : 'newest';
+/** The files of the open game or album, or all of them. */
+function within() {
+	if (only?.album != null) return inside(disk.albums.find(a => a.name === only.album) ?? { files: [] });
+	return only?.game != null ? disk.files.filter(f => f.game === only.game) : disk.files;
+}
+/** What the library shows now, in its order. */
+const listed = () => within().filter(f => (kind === 'all' || f.kind === kind) && [f.name, f.game, ...f.people, ...f.tags.map(tag => `#${tag}`)].some(fits)).sort(ORDER[order()]);
 
 function showLibrary() {
 	if (!S) return;
 	const main = $('#library'), top = main.scrollTop, clips = view === 'library';
-	let list = disk.files;
-	if (only?.game != null) list = list.filter(f => f.game === only.game);
-	const album = disk.albums.find(a => a.name === only?.album);
-	if (only?.album != null) list = album ? inside(album) : [];
-	const sort = SORTS[localStorage.sort] ? localStorage.sort : 'newest';
+	let list = within();
+	const album = disk.albums.find(a => a.name === only?.album), sort = order();
 
 	// The heading says what this is and how much of it there is.
 	const heading = $('#heading'), typing = heading.contains(document.activeElement) && document.activeElement.matches('input');
@@ -375,7 +384,7 @@ function showLibrary() {
 	if (view === 'games') showGames(main);
 	else if (view === 'albums') showAlbums(main);
 	else {
-		list = list.filter(f => (kind === 'all' || f.kind === kind) && (fits(f.name) || fits(f.game))).sort(ORDER[sort]);
+		list = listed();
 		const byDay = sort === 'newest' || sort === 'oldest', groups = new Map();
 		for (const file of list) {
 			const name = byDay ? dayName(about(file).made) : '';
@@ -450,7 +459,59 @@ function closePlayer() {
 	change(() => { playing = null; go('library'); });
 }
 
+/** Writes people, tags or bookmarks of the open file. */
+function label(change) {
+	Object.assign(playing, change);
+	const { name, people, tags, marks } = playing;
+	ask('labels', { name, labels: { people, tags, marks } });
+	$('#player').refresh();
+}
+/** Everything known about the open file, beside its picture. The lines to type in are never made again, so news from the program cannot empty them. */
+function sidePanel() {
+	const spot = (e, open) => { const box = e.currentTarget.getBoundingClientRect(); open(playing, box.left, box.bottom + 6); };
+	const part = (name, ...more) => el('section', {}, el('h2', {}, t(name)), ...more);
+	const chips = (list, text, open, drop) => list.map(word => el('span.word', {}, el('button', { onclick: () => open(word) }, text(word)), el('button', { 'aria-label': t('Remove {0}', word), onclick: () => drop(word) }, icon('x'))));
+	const typed = (key, hint) => {
+		const list = el('div.words'), known = el('datalist', { id: `known-${key}` });
+		const input = el('input.text', { placeholder: t(hint), 'aria-label': t(hint), maxLength: 60, spellcheck: false });
+		input.setAttribute('list', known.id);
+		input.onfocus = () => known.replaceChildren(...[...new Set(disk.files.flatMap(f => f[key]))].filter(word => !playing[key].includes(word)).map(value => el('option', { value })));
+		input.onkeydown = e => { if (e.key === 'Escape') { input.value = ''; input.blur(); } };
+		input.onchange = () => {
+			const word = input.value.trim().replace(/^#+/, '').trim();
+			input.value = '';
+			if (word && !playing[key].some(w => w.toLowerCase() === word.toLowerCase())) label({ [key]: [...playing[key], word] });
+		};
+		const text = word => key === 'tags' ? `#${word}` : word;
+		return { nodes: [list, input, known], draw: () => list.replaceChildren(...chips(playing[key], text, word => visit('library', null, text(word)), word => label({ [key]: playing[key].filter(w => w !== word) }))) };
+	};
+	const people = typed('people', 'Add a person'), tags = typed('tags', 'Add a tag');
+	const albums = el('div.words'), game = el('button.act', { onclick: () => visit('library', { game: playing.game }) }), facts = el('dl');
+	const link = playing.kind !== 'screenshot' && el('button.act.main', { onclick: () => makeLink(playing) }, icon('link'), el('span'));
+	const node = el('aside', { id: 'side', 'aria-label': t('Details') }, el('div.parts', {},
+		part('People', ...people.nodes),
+		part('Albums', albums, el('button.act', { onclick: e => spot(e, albumMenu) }, icon('plus'), t('Add to album'))),
+		part('Tags', ...tags.nodes),
+		part('Game', el('div.words', {}, game, square('pencil', t('Change game'), e => spot(e, gameMenu)))),
+		part('Details', facts)),
+	el('footer', {}, square('trash', t('Move to the Recycle Bin'), () => remove(playing)), link));
+	return { node, draw() {
+		people.draw();
+		tags.draw();
+		albums.replaceChildren(...chips(disk.albums.filter(a => a.files.includes(playing.name)).map(a => a.name), name => name, album => visit('library', { album }), album => putInAlbum(playing, album, false)));
+		game.textContent = playing.game || t('Other');
+		const { duration, height, width, codec, size: bytes } = playing;
+		facts.replaceChildren(...[['Created', when(about(playing))], playing.kind !== 'screenshot' && duration && ['Length', clock(duration)], height && ['Picture', `${width}×${height}${CODECS[codec] ? `, ${CODECS[codec]}` : ''}`], ['Size', size(bytes)]]
+			.filter(Boolean).flatMap(([name, value]) => [el('dt', {}, t(name)), el('dd', {}, value)]));
+		if (link) $('span', link).textContent = linkName(playing);
+	} };
+}
+
+const CODECS = { hevc: 'HEVC', h264: 'H.264' };
+/** What is on the sound tracks after the first one, which has everything. Klips adds Discord whenever tracks are separate. */
+const SOUNDS = { 3: ['Computer', 'Discord'], 4: ['Computer', 'Microphone', 'Discord'] };
 const SPEEDS = [.25, .5, 1, 1.5, 2];
+const RULER = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600];
 const SHAPES = { original: 0, tall: 9 / 16, square: 1 };
 
 function showPlayer() {
@@ -463,32 +524,52 @@ function showPlayer() {
 		if (e.key === 'Escape') name.value = about(file).title;
 		if (e.key === 'Enter' || e.key === 'Escape') name.blur();
 	};
-	const facts = el('span.facts');
+	// Nothing of the clip before this one may answer the keys.
+	Object.assign(main, { toggle: null, cutHere: null, dropHere: null, skip: null, mark: null, mute: null, unsaved: null, voices: null });
+	main.turn = by => {
+		const all = listed(), next = all[all.findIndex(f => f.name === file.name) + by];
+		if (next) openPlayer(next);
+	};
+	const turns = [['prev', 'Previous', 'Page Up', -1], ['next', 'Next', 'Page Down', 1]].map(([id, name, key, by]) => el(`button.turn.${id}`, { 'data-tip': t(name), 'data-key': key, 'aria-label': t(name), onclick: () => main.turn(by) }, icon(id)));
+	const panel = sidePanel(), sided = () => localStorage.side ? localStorage.side === 'on' : innerWidth > 1040;
+	const showSide = () => { main.classList.toggle('sided', sided()); toSide.ariaExpanded = String(sided()); };
+	const toSide = square('side', t('Details'), () => { localStorage.side = sided() ? 'off' : 'on'; showSide(); });
+	showSide();
+	const facts = el('span.facts.twin');
 	const more = square('more', t('More'), () => { const box = more.getBoundingClientRect(); clipMenu(file, box.right - 240, box.bottom + 6); });
 	const header = el('header', {}, square('back', t('Back to the library'), closePlayer), name, facts,
 		square('copy', t('Copy file'), () => ask('copy', { name: file.name })),
-		!shot && square('link', t('Create link'), () => makeLink(file)),
-		square('albums', t('Add to album'), e => { const box = e.currentTarget.getBoundingClientRect(); albumMenu(file, box.left, box.bottom + 6); }), more);
+		!shot && square('link', t('Create link'), () => makeLink(file), { className: 'act square twin' }),
+		square('albums', t('Add to album'), e => { const box = e.currentTarget.getBoundingClientRect(); albumMenu(file, box.left, box.bottom + 6); }, { className: 'act square twin' }), more, toSide);
 	const url = () => `/file/${encodeURIComponent(file.name)}`;
-	const tell = () => facts.textContent = [!about(file).title.startsWith(file.game) && file.game, when(about(file)), file.height && `${file.width}×${file.height}`, { hevc: 'HEVC', h264: 'H.264' }[file.codec], size(file.size)].filter(Boolean).join('  ·  ');
+	const tell = () => {
+		facts.textContent = [!about(file).title.startsWith(file.game) && file.game, when(about(file)), file.height && `${file.width}×${file.height}`, CODECS[file.codec], size(file.size)].filter(Boolean).join('  ·  ');
+		const all = listed(), at = all.findIndex(f => f.name === file.name);
+		turns[0].hidden = at < 1;
+		turns[1].hidden = at === all.length - 1;
+		redraw(panel.node, panel.draw);
+	};
 	tell();
 	main.refresh = () => { file = playing; tell(); };
 	if (shot) {
 		const picture = el('img', { src: url(), alt: about(file).title });
 		main.renamed = () => { main.refresh(); name.value = about(file).title; picture.src = url(); };
-		main.replaceChildren(header, el('div.stage', {}, picture));
+		main.replaceChildren(header, el('div.halves', {}, el('div.work', {}, el('div.stage', {}, picture, turns)), panel.node));
 		return;
 	}
 
-	const video = el('video', { src: url(), autoplay: true, preload: 'auto' });
+	const video = el('video', { src: url(), autoplay: true, preload: 'auto', muted: quiet });
 	const crop = el('div', { id: 'crop' });
 	const screen = el('div.screen', { '--ratio': (file.width || 16) / (file.height || 9) }, video, crop);
-	const stage = el('div.stage', {}, screen);
+	const stage = el('div.stage', {}, screen, turns);
 	video.onerror = () => stage.append(el('div.cannot', {}, el('p', {}, t(file.codec === 'hevc' ? 'Windows has no HEVC video extension, so this clip cannot play here. The file itself is fine.' : 'This file cannot play here.')), el('button.act', { onclick: () => ask('play', { name: file.name }) }, icon('out'), t('Open in another program'))));
 
 	// What the copy will be: the pieces between the splits, some of them taken out.
 	let length = file.duration || 0, from = 0, to = length, pieces = [{ a: 0, b: length, on: true }];
 	let speed = 1, volume = 100, shape = 'original', side = .5;
+	const sources = SOUNDS[file.sounds] ?? [], silent = new Set();
+	let behind = false; // the picture waits for the sound
+	let voices = []; // the tracks one by one, once something is muted
 	const kept = () => {
 		const out = [];
 		for (const { a, b, on } of pieces) {
@@ -500,19 +581,40 @@ function showPlayer() {
 		return out;
 	};
 	const cutLength = () => kept().reduce((sum, [a, b]) => sum + b - a, 0) / speed;
-	const edited = () => from > 0 || to < length || pieces.some(p => !p.on) || speed !== 1 || volume !== 100 || shape !== 'original';
+	const edited = () => from > 0 || to < length || pieces.some(p => !p.on) || speed !== 1 || volume !== 100 || shape !== 'original' || silent.size > 0;
 
-	const film = el('canvas'), parts = el('div', { id: 'parts' }), before = el('div.cut'), after = el('div.cut'), keep = el('div', { id: 'keep' }), head = el('div', { id: 'head' });
+	let film = el('canvas'), filled = 0, zoom = 1, held = false;
+	const parts = el('div', { id: 'parts' }), before = el('div.cut'), after = el('div.cut'), keep = el('div', { id: 'keep' }), head = el('div', { id: 'head' });
 	const grip = (id, label) => el('div.grip', { id, tabIndex: 0, role: 'slider', 'aria-label': label });
 	const gripFrom = grip('from', t('Start')), gripTo = grip('to', t('End'));
 	const bar = el('div', { id: 'trim' }, film, parts, before, after, keep, gripFrom, gripTo, head);
-	bar.style.viewTransitionName = 'film';
+	const ruler = svg('', '0 0 1 1', 'ruler'), marks = el('div', { id: 'marks' });
+	ruler.removeAttribute('viewBox');
+	const line = el('div', { id: 'line' }, el('div', { id: 'rail' }, el('div.over', {}, ruler, marks), bar));
+	line.style.viewTransitionName = 'film';
 	const play = square('play', t('Play or pause'), () => toggle(), { 'data-key': 'Space' });
 	const at = el('span.at'), result = el('span.facts');
 	const split = el('button.act', { 'data-tip': t('Split at the white line'), 'data-key': 'S', onclick: () => cutHere() }, icon('split'), t('Split'));
 	const drop = el('button.act', { 'data-tip': t('Take out the part under the white line'), 'data-key': 'Delete', onclick: () => dropHere() }, icon('trash'), el('span'));
-	const reset = square('reset', t('Start over'), () => { from = 0; to = length; pieces = [{ a: 0, b: length, on: true }]; speed = 1; volume = 100; shape = 'original'; side = .5; draw(); });
-	const save = el('button.act.main', { onclick: () => { ask('edit', { name: file.name, edit: { parts: kept(), speed, volume, shape, place: side } }); toast({ text: t('Making the copy'), good: true }); } }, icon('scissors'), t('Save copy'));
+	const reset = square('reset', t('Start over'), () => { from = 0; to = length; pieces = [{ a: 0, b: length, on: true }]; speed = 1; volume = 100; shape = 'original'; side = .5; silent.clear(); hear(); draw(); });
+	const mark = el('button.act', { 'data-tip': t('Bookmark this moment, or remove its bookmark'), 'data-key': 'B', 'aria-pressed': 'false', onclick: () => main.mark() }, icon('mark'), t('Bookmark'));
+	const sound = square('volume', t('Choose what to mute'), () => soundMenu());
+	const hear = () => {
+		video.muted = quiet || silent.size > 0;
+		paint();
+	};
+	const soundMenu = () => {
+		if (sources.length && !voices.length) ask('sounds', { name: file.name });
+		const box = sound.getBoundingClientRect(), again = () => { hear(); draw(); soundMenu(); };
+		openMenu(box.left, box.bottom + 6, [
+			...sources.map(name => ['check', t(name), () => { silent.delete(name) || silent.add(name); again(); }, { checked: !silent.has(name), stay: true }]),
+			sources.length ? null : el('p.reason', {}, t(S.separate_tracks ? 'All sound of this clip is on one track, so it cannot be split. New clips have separate tracks.' : 'All sound of this clip is on one track. Turn on separate tracks, and you can mute each part of new clips.')),
+			...(sources.length || S.separate_tracks ? [] : [['check', t('Separate tracks'), () => { set({ separate_tracks: true }); soundMenu(); }, { checked: false, stay: true }]]),
+			['quiet', t('Mute the player only'), () => { main.mute(); soundMenu(); }, { checked: quiet, stay: true }],
+		], t('What you hear'));
+	};
+	const scale = el('input', { type: 'range', min: 0, max: 3, step: 1, value: 0, 'aria-label': t('Zoom of the timeline'), 'data-tip': t('Zoom of the timeline'), '--at': '0%', oninput: () => setZoom(2 ** scale.value) });
+	const save = el('button.act.main', { onclick: () => { ask('edit', { name: file.name, edit: { parts: kept(), speed, volume, shape, place: side, silent: sources.flatMap((name, i) => silent.has(name) ? [i + 1] : []) } }); toast({ text: t('Making the copy'), good: true }); } }, icon('scissors'), t('Save copy'));
 	const options = el('div.options');
 
 	const here = () => pieces.find(p => video.currentTime < p.b - .001) ?? pieces.at(-1);
@@ -533,6 +635,57 @@ function showPlayer() {
 		draw();
 	};
 	const part = s => length ? s / length * 100 : 0;
+	const near = () => file.marks.find(m => Math.abs(m - video.currentTime) < .25);
+	const drawMarks = () => marks.replaceChildren(...file.marks.filter(m => m <= length).map(m => {
+		const name = `${t('Bookmark')} ${clock(m)}`;
+		return el('button', { style: `left:${part(m)}%`, 'data-tip': name, 'aria-label': name, onpointerdown: e => e.stopPropagation(), onclick: () => move('head', m) }, icon('mark'));
+	}));
+	const drawRuler = () => {
+		const wide = bar.clientWidth;
+		if (!length || !wide) return;
+		const step = RULER.find(s => s / length * wide >= 64) ?? RULER.at(-1), small = step / 5;
+		let lines = '', names = '';
+		for (let i = 0; i * small <= length; i++) {
+			const x = (i * small / length * wide).toFixed(1), long = i % 5 === 0;
+			lines += `M${x} ${long ? 16 : 20}V24`;
+			if (long) names += `<text x="${x}" y="11">${clock(i * small)}</text>`;
+		}
+		ruler.innerHTML = `<path d="${lines}"/>${names}`;
+	};
+	/** The moment under the pointer, or under the white line, stays where it is. */
+	function setZoom(to, x = null) {
+		to = Math.min(8, Math.max(1, to));
+		if (to === zoom) return;
+		const pad = bar.offsetLeft, view = line.clientWidth;
+		x ??= pad + part(video.currentTime) / 100 * bar.clientWidth - line.scrollLeft;
+		if (x < 0 || x > view) x = view / 2;
+		const under = (line.scrollLeft + x - pad) / bar.clientWidth;
+		zoom = to;
+		scale.value = Math.log2(zoom);
+		scale.style.setProperty('--at', `${scale.value / 3 * 100}%`);
+		line.firstChild.style.width = `${zoom * 100}%`;
+		line.scrollLeft = under * bar.clientWidth + pad - x;
+	}
+	line.onwheel = e => {
+		if (e.ctrlKey) setZoom(zoom * (e.deltaY < 0 ? 2 : .5), e.clientX - line.getBoundingClientRect().left);
+		else if (zoom > 1) line.scrollLeft += e.deltaY || e.deltaX;
+		else return;
+		e.preventDefault();
+	};
+	let later;
+	new ResizeObserver(() => {
+		drawRuler();
+		clearTimeout(later);
+		later = setTimeout(() => {
+			if (!bar.isConnected || !bar.clientWidth || bar.clientWidth === filled) return;
+			filled = bar.clientWidth;
+			// A new canvas stops the one that was still being filled.
+			const old = film;
+			old.replaceWith(film = el('canvas'));
+			fillFilm(film, file, url());
+			if (old.width) film.getContext('2d').drawImage(old, 0, 0, film.width, film.height);
+		}, filled ? 200 : 0);
+	}).observe(bar);
 	function draw() {
 		before.style.cssText = `left:0;width:${part(from)}%`;
 		after.style.cssText = `left:${part(to)}%;width:${100 - part(to)}%`;
@@ -552,13 +705,42 @@ function showPlayer() {
 			el('label', {}, t('Shape'), choice(t('Shape'), shape, [['original', t('Original')], ['tall', '9:16'], ['square', '1:1']], v => { shape = v; draw(); })),
 			crop.hidden ? null : el('span.facts', {}, t('Drag the frame on the picture'))].filter(Boolean)));
 		save.disabled = reset.disabled = !edited();
-		result.textContent = edited() ? t('The copy will be {0} s', cutLength().toLocaleString(place(), { maximumFractionDigits: 1, minimumFractionDigits: 1 })) : t('Drag the ends, or split and take out a part');
+		result.textContent = edited() ? t('The copy will be {0} s', cutLength().toLocaleString(place(), { maximumFractionDigits: 1, minimumFractionDigits: 1 })) + (silent.size ? `, ${t('without: {0}', [...silent].map(name => t(name)).join(', '))}` : '') : t('Drag the ends, or split and take out a part');
 	}
 	let shown = '';
 	const follow = () => {
 		if (!main.contains(video)) return;
 		const now = video.currentTime;
 		head.style.left = `${part(now)}%`;
+		if (zoom > 1 && !held && !video.paused) {
+			const x = bar.offsetLeft + part(now) / 100 * bar.clientWidth;
+			if (x < line.scrollLeft || x > line.scrollLeft + line.clientWidth) line.scrollLeft = x - 40;
+		}
+		let latest = 0;
+		voices.forEach((voice, i) => {
+			// They run all the time, only unheard, so a change is heard at once.
+			voice.muted = quiet || !silent.size || silent.has(sources[i]);
+			voice.volume = video.volume;
+			const late = now - voice.currentTime;
+			if (video.paused || video.seeking) {
+				if (!voice.paused) voice.pause();
+				if (!voice.seeking && Math.abs(late) > .005) voice.currentTime = now;
+				return;
+			}
+			// Far away it jumps; a little late it runs a little faster, because a jump would be late again.
+			if (!voice.seeking && Math.abs(late) > .25) voice.currentTime = now + .1 * speed;
+			// The clocks jump by a few hundredths, so small steps are only believed when they last.
+			voice.late = (voice.late ?? late) * .9 + late * .1;
+			voice.playbackRate = speed * (Math.abs(voice.late) > .01 ? 1 + Math.max(-.05, Math.min(.05, voice.late)) : 1);
+			if (voice.paused && !voice.ended) voice.play().catch(() => {});
+			if (!voice.muted && !voice.ended) latest = Math.max(latest, late);
+		});
+		// Sound starts later than a picture. The picture crawls until what is heard has caught up.
+		behind = latest > (behind ? .015 : .06);
+		const pace = behind ? .0625 : speed;
+		if (video.playbackRate !== pace) video.playbackRate = pace;
+		const marked = String(near() !== undefined);
+		if (mark.ariaPressed !== marked) mark.ariaPressed = marked;
 		at.textContent = `${clock(now)} / ${clock(length)}`;
 		const word = t(here().on ? 'Take out' : 'Put back');
 		if (word !== shown) $('span', drop).textContent = shown = word;
@@ -579,7 +761,10 @@ function showPlayer() {
 		if (video.currentTime >= (list.at(-1)?.[1] ?? length) - .05) video.currentTime = list[0]?.[0] ?? 0;
 		video.play().catch(() => {});
 	}
-	const paint = () => play.replaceChildren(icon(video.paused ? 'play' : 'pause'));
+	const paint = () => {
+		play.replaceChildren(icon(video.paused ? 'play' : 'pause'));
+		sound.replaceChildren(icon(quiet || silent.size && silent.size === sources.length ? 'quiet' : silent.size ? 'less' : 'volume'));
+	};
 	video.onplay = video.onpause = paint;
 	video.onclick = toggle;
 	video.onloadedmetadata = () => {
@@ -589,6 +774,8 @@ function showPlayer() {
 		}
 		screen.style.setProperty('--ratio', video.videoWidth / video.videoHeight);
 		draw();
+		drawRuler();
+		drawMarks();
 	};
 	const move = (which, value) => {
 		if (which === 'from') video.currentTime = from = Math.min(Math.max(0, value), to - .5);
@@ -596,14 +783,17 @@ function showPlayer() {
 		else return void (video.currentTime = Math.min(Math.max(0, value), length));
 		draw();
 	};
-	bar.onpointerdown = e => {
+	const rail = line.firstChild;
+	rail.onpointerdown = e => {
 		if (!length || e.button) return;
-		const which = e.target.id, box = bar.getBoundingClientRect(), seconds = e => (e.clientX - box.left) / box.width * length;
-		bar.setPointerCapture(e.pointerId);
+		// Measured each time: the strip can be scrolled while it is held.
+		const which = e.target.id, seconds = e => { const box = bar.getBoundingClientRect(); return (e.clientX - box.left) / box.width * length; };
+		held = true;
+		rail.setPointerCapture(e.pointerId);
 		if (which === 'from' || which === 'to') video.pause();
 		else move('head', seconds(e));
-		bar.onpointermove = e => move(which, seconds(e));
-		bar.onpointerup = bar.onpointercancel = () => bar.onpointermove = null;
+		rail.onpointermove = e => move(which, seconds(e));
+		rail.onpointerup = rail.onpointercancel = () => { held = false; rail.onpointermove = null; };
 	};
 	bar.onkeydown = e => {
 		const by = { ArrowLeft: -.1, ArrowRight: .1 }[e.key];
@@ -625,6 +815,26 @@ function showPlayer() {
 	Object.assign(main, {
 		toggle, cutHere, dropHere,
 		skip: by => move('head', video.currentTime + by),
+		mark() {
+			const old = near();
+			label({ marks: old === undefined ? [...file.marks, +video.currentTime.toFixed(2)].sort((a, b) => a - b) : file.marks.filter(m => m !== old) });
+		},
+		mute() {
+			quiet = !quiet;
+			hear();
+		},
+		unsaved: edited,
+		voices(name) {
+			if (name !== file.name || voices.length) return;
+			voices = sources.map((_, i) => el('audio', { src: `/sound/${i + 1}/${encodeURIComponent(name)}`, preload: 'auto' }));
+			// Inside the page, so they fall silent together with the video when the clip is closed.
+			stage.append(...voices);
+		},
+		refresh() {
+			file = playing;
+			tell();
+			redraw(marks, drawMarks);
+		},
 		renamed() {
 			const now = video.currentTime;
 			main.refresh();
@@ -634,16 +844,22 @@ function showPlayer() {
 			video.currentTime = now;
 		},
 	});
-	main.replaceChildren(header, stage, bar, el('div.controls', {}, play, at, split, drop, reset, el('span.gap'), result, save), options);
+	const skip = (id, name, key, by) => square(id, t(name), () => main.skip(by), { 'data-key': key });
+	main.replaceChildren(header, el('div.halves', {}, el('div.work', {}, stage,
+		el('div.controls', {}, el('div', {}, mark, split, drop, reset),
+			el('div', {}, skip('back5', 'Back 5 seconds', '←', -5), play, skip('next5', 'Forward 5 seconds', '→', 5), at),
+			el('div', {}, sound, square('minus', t('Zoom out'), () => setZoom(zoom / 2)), scale, square('plus', t('Zoom in'), () => setZoom(zoom * 2)))),
+		line,
+		el('div.controls', {}, options, el('div.end', {}, result, save))), panel.node));
 	paint();
 	draw();
 	follow();
-	fillFilm(film, file, url());
 }
 
 /** Fills the strip with pictures from the clip, each in its true shape. */
 async function fillFilm(canvas, file, url) {
-	const box = canvas.getBoundingClientRect(), scale = devicePixelRatio, high = canvas.height = Math.round(box.height * scale), wide = canvas.width = Math.round(box.width * scale);
+	// No browser draws on a canvas wider than this.
+	const box = canvas.getBoundingClientRect(), scale = Math.min(devicePixelRatio, 16384 / box.width), high = canvas.height = Math.round(box.height * scale), wide = canvas.width = Math.round(box.width * scale);
 	const tile = Math.round(high * (file.width || 16) / (file.height || 9)), many = Math.ceil(wide / tile), pen = canvas.getContext('2d');
 	// The few pictures the library has are there at once.
 	if (file.frames) {
@@ -981,12 +1197,13 @@ function go(next) {
 	if (next === 'player') showPlayer();
 	if (next === 'settings') { ask('devices'); showSettings(); }
 }
-function visit(next, narrowed = null) {
+function visit(next, narrowed = null, search = '') {
 	if (view === next && !narrowed && !only) return;
 	change(() => {
 		playing = null;
 		only = narrowed;
-		words = $('#search').value = '';
+		words = ($('#search').value = search).toLowerCase();
+		if (search) kind = 'all';
 		document.activeElement?.blur();
 		$('#library').scrollTop = 0;
 		go(next);
@@ -1008,6 +1225,10 @@ addEventListener('keydown', e => {
 	if (e.key === 'ArrowRight') player.skip?.(5);
 	if (e.key === 's' && !e.ctrlKey) player.cutHere?.();
 	if (e.key === 'Delete') player.dropHere?.();
+	if (e.key === 'b' && !e.ctrlKey) player.mark?.();
+	if (e.key === 'm' && !e.ctrlKey) player.mute?.();
+	if (e.key === 'PageUp') player.turn(-1);
+	if (e.key === 'PageDown') player.turn(1);
 });
 addEventListener('contextmenu', e => { if (!e.target.closest('input')) e.preventDefault(); });
 addEventListener('dragstart', e => e.preventDefault());
@@ -1060,6 +1281,7 @@ window.klips = {
 	clipping(seconds) {
 		for (const button of document.querySelectorAll('#actions .clip')) if (Number(button.dataset.seconds) === seconds && !still()) button.animate([{ transform: 'scale(1)' }, { transform: 'scale(.9)' }, { transform: 'scale(1)' }], { duration: 260, easing: 'ease-out' });
 	},
+	sounds({ name }) { $('#player').voices?.(name); },
 	renamed({ from, to }) {
 		if (playing?.name !== from) return;
 		playing = disk.files.find(f => f.name === to) ?? { ...playing, name: to };

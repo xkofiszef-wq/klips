@@ -129,6 +129,10 @@ fn serve(app: &App, request: &Request<Vec<u8>>) -> Answer {
 			let name = |prefix| path.strip_prefix(prefix).map(decode);
 			let file = if let Some(name) = name("/strip/") {
 				library::strip(&settings, &name)
+			} else if let Some(rest) = name("/sound/") {
+				rest.split_once('/').and_then(|(track, name)| {
+					library::sound(&settings, name, track.parse().ok()?).filter(|f| f.is_file())
+				})
 			} else if let Some(name) = name("/file/") {
 				library::path(&settings, &name)
 			} else {

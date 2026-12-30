@@ -95,6 +95,15 @@ enum Ask {
 		name: String,
 		game: String,
 	},
+	/// The player wants to play the sound tracks one by one.
+	Sounds {
+		name: String,
+	},
+	/// People, tags and bookmarks, the way they should be from now on.
+	Labels {
+		name: String,
+		labels: library::Labels,
+	},
 	/// Puts the file on the clipboard.
 	Copy {
 		name: String,
@@ -668,6 +677,23 @@ fn answer(app: &Arc<App>, questions: mpsc::Receiver<Ask>) {
 			}
 			Ask::Albums { albums } => app.noted(library::change_notes(|n| n.albums = albums)),
 			Ask::Game { name, game } => app.noted(library::set_game(&name, &game)),
+			Ask::Sounds { name } => {
+				let (app, settings) = (app.clone(), settings.clone());
+				thread::spawn(move || match library::split_sounds(&settings, &name) {
+					Ok(()) => app.call("sounds", &json!({ "name": name })),
+					Err(e) => app.toast(
+						&format!(
+							"{} {e}",
+							say(
+								"The sound cannot be split.",
+								"Nie da się rozdzielić dźwięku."
+							)
+						),
+						false,
+					),
+				});
+			}
+			Ask::Labels { name, labels } => app.noted(library::set_labels(&name, labels)),
 			Ask::Files => {
 				library::enforce_limit(&settings);
 				app.show_files();
