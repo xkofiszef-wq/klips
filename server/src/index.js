@@ -66,7 +66,7 @@ function card(link, raw, title, about) {
 	const plain = words => words.replace(/[\\*_~`|>#\[\]()<@:-]/g, '\\$&');
 	const button = (label, url) => ({ type: 2, style: 5, label, url });
 	const component = {
-		type: 17, accent_color: 0xffc52e, components: [
+		type: 17, accent_color: 0xff5232, components: [
 			{ type: 10, content: `**${plain(title)}**${about && `\n${plain(about)}`}` },
 			{ type: 12, items: [{ media: { url: `${raw}.mp4` } }] },
 			{ type: 1, components: [button('Watch in browser', link), button('Download', `${raw}.mp4?download`)] },
@@ -96,7 +96,7 @@ async function add(request, env, url, by, from) {
 const HEADERS = { 'content-type': 'text/html; charset=utf-8', vary: 'accept-language', 'content-security-policy': "default-src 'none'; style-src 'self'; font-src 'self'; media-src 'self'; img-src 'self'; base-uri 'none'; form-action 'self'" };
 /** One page in the look of public/style.css. */
 const page = (polish, title, head, body, status = 200) => new Response(`<!doctype html>
-<html lang="${polish ? 'pl' : 'en'}" data-theme="gold">
+<html lang="${polish ? 'pl' : 'en'}" data-theme="bottle">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width">
 <meta name="robots" content="noindex">
@@ -105,7 +105,7 @@ ${head}
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/style.css">
 <body class="clip">
-<header class="bar"><div class="wide"><a class="mark" href="/"><img src="/icon.svg" alt="" width="24" height="24">Klips</a></div></header>
+<header class="bar"><div class="wide"><a class="mark" href="/"><img src="/icon.svg" alt="" width="28" height="28">Klips</a></div></header>
 ${body}
 </body>
 </html>`, { status, headers: HEADERS });
@@ -142,7 +142,7 @@ async function show(request, env, url, id) {
 	const raw = `${url.origin}/${id}`, left = Math.max(1, Math.ceil((env.DAYS * 864e5 - (Date.now() - file.uploaded)) / 36e5));
 	const ends = polish ? `Zniknie za ${left} godz.` : `Gone in ${left} ${left === 1 ? 'hour' : 'hours'}`;
 	return page(polish, title, `<script id="discord:component-embed" type="application/json">${card(link, raw, name, about)}</script>
-<meta name="theme-color" content="#ffc52e">
+<meta name="theme-color" content="#ff5232">
 <meta property="og:type" content="video.other">
 <meta property="og:site_name" content="Klips">
 <meta property="og:title" content="${title}">

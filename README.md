@@ -99,6 +99,8 @@ cd server
 npx wrangler@4 pages dev --port 8799
 ```
 
+The 3D picture on the home page is in `server/scene/scene.js`. After a change run `npm install` and `npm run build` in `server`, which writes `public/scene.js`.
+
 Build Klips with `KLIPS_SERVER` set to `http://127.0.0.1:8799` and it will send links there.
 
 One person can keep 2 GB and 40 clips at a time, less when the server gets full, and only videos get in. Anybody can report a clip on its page, and it goes away when 3 people have done that. The reports lie in the bucket under `reports/`. `node --test server/test.mjs` tries to break these limits.
@@ -116,4 +118,4 @@ The limits and the number of days are in `server/wrangler.jsonc`. If you change 
 
 ## Licences of other people's work
 
-The installer contains ffmpeg from [gyan.dev](https://www.gyan.dev/ffmpeg/builds/), under GPL 3. The Archivo font is under the SIL Open Font License. Both licence texts are installed with Klips.
+The installer contains ffmpeg from [gyan.dev](https://www.gyan.dev/ffmpeg/builds/), under GPL 3. The Archivo font is under the SIL Open Font License. Both licence texts are installed with Klips. The site also uses [three.js](https://threejs.org), under the MIT licence.
