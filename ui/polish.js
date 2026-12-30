@@ -93,6 +93,6 @@ const POLISH = {
 	'Glowing gold': 'Świecące złoto', 'Bottle green': 'Butelkowa zieleń', 'Petrol lime': 'Petrol i limonka', 'Pool arcade': 'Basen i salon gier', 'Cherry ice': 'Wiśnia i lód',
 	'Accessibility': 'Dostępność', 'Text size': 'Wielkość tekstu', 'Higher contrast': 'Większy kontrast', 'Stronger lines and brighter small text.': 'Mocniejsze linie i wyraźniejszy mały tekst.',
 	'Less motion': 'Mniej ruchu', 'Things appear at once instead of moving.': 'Rzeczy pojawiają się od razu, bez animacji.', 'Names next to the icons': 'Nazwy obok ikon', 'The bar on top always says what each icon does.': 'Pasek na górze zawsze mówi, co robi ikona.',
-	'Start with Windows': 'Włączaj razem z Windows', 'Klips waits in the tray, next to the clock.': 'Klips czeka w zasobniku, obok zegara.', 'Version {0}': 'Wersja {0}', 'New versions come on their own, when this window is closed and nothing is being recorded.': 'Nowe wersje instalują się same, gdy to okno jest zamknięte i nic się nie nagrywa.',
+	'Start with Windows': 'Włączaj razem z Windows', 'Klips waits in the tray, next to the clock.': 'Klips czeka w zasobniku, obok zegara.', 'Version {0}': 'Wersja {0}', 'Klips looks for a new version every time it starts, and updates itself.': 'Klips szuka nowej wersji przy każdym włączeniu i sam się aktualizuje.',
 	'Find a setting': 'Znajdź ustawienie', 'No setting like that.': 'Nie ma takiego ustawienia.',
 };

@@ -173,7 +173,7 @@ fn start(hidden: bool, updated: bool) -> Result<(), String> {
 	let Some(second_start) = only_one() else {
 		return Ok(());
 	};
-	if update::install(hidden) {
+	if !updated && update::at_start(hidden) {
 		return Ok(());
 	}
 	// Without a name of its own the taskbar shows the icon it remembers from the shortcut, even after it changed.
@@ -825,9 +825,12 @@ fn tick(app: &App) {
 				}
 			}
 		}
+		// Right after Windows starts there may be no internet for `at_start`. Then five minutes
+		// without a game are a good moment too, even when the screen is captured all the time.
+		let early = round < 1500 && app.engine.game.lock().unwrap().is_none();
 		if round.is_multiple_of(50)
 			&& update::ready()
-			&& !app.engine.is_live()
+			&& (!app.engine.is_live() || early)
 			&& !app.engine.busy()
 			&& app.sending.load(Ordering::SeqCst) == 0
 		{

@@ -27,7 +27,9 @@ Download [Klips-Setup.exe](https://github.com/xkofiszef-wq/klips/releases/latest
 
 ## Updates
 
-An installed Klips (0.5.0 or newer) updates itself. It asks GitHub for a new version a minute after the start and then every 6 hours, and installs it when the window is closed and nothing is being captured. If you capture the whole screen all the time, the new version goes in the next time Klips starts.
+An installed Klips (0.5.0 or newer) updates itself. Every time it starts, it asks GitHub for a new version, installs it and opens as the new one. Without the internet it opens as it is.
+
+While it runs, it asks again a minute after the start and then every 6 hours. It installs what it finds when the window is closed and nothing is being captured, or the next time it starts.
 
 Every version is signed, and Klips refuses a file with a wrong signature. If the new version does not start, the old one comes back. ffmpeg is not part of these updates.
 

@@ -61,6 +61,16 @@ fn home() -> Option<PathBuf> {
 	folder.join("uninstall.exe").exists().then(|| folder.into())
 }
 
+/// Before Klips opens: takes the newest version and changes to it at once. True: close now, the new one opens.
+/// Without the internet, or with a slow one, Klips opens as it is and `run` tries again later.
+pub fn at_start(hidden: bool) -> bool {
+	let Some(home) = home() else { return false };
+	if let Err(e) = fetch(&home, [5, 20]) {
+		log(&format!("update: {e}"));
+	}
+	install(hidden)
+}
+
 /// Looks for a new version a minute after the start and then four times a day.
 pub fn run(just_updated: bool) {
 	let Some(home) = home() else { return };
@@ -74,7 +84,7 @@ pub fn run(just_updated: bool) {
 			.output();
 	}
 	loop {
-		match fetch(&home) {
+		match fetch(&home, [60, 600]) {
 			Ok(Some(version)) => {
 				log(&format!("update: {version} is ready"));
 				READY.store(true, Ordering::Relaxed);
@@ -86,8 +96,9 @@ pub fn run(just_updated: bool) {
 	}
 }
 
-fn fetch(home: &Path) -> io::Result<Option<String>> {
-	let note = get("latest/download/latest.txt", None)?;
+/// `seconds` is how long the note and the program may take.
+fn fetch(home: &Path, seconds: [u32; 2]) -> io::Result<Option<String>> {
+	let note = get("latest/download/latest.txt", None, seconds[0])?;
 	let Some((version, hash)) = read_note(&note, KEY) else {
 		return Err(io::Error::other("the newest release is not signed by us"));
 	};
@@ -101,6 +112,7 @@ fn fetch(home: &Path) -> io::Result<Option<String>> {
 	get(
 		&format!("download/v{version}/klips-{version}.exe"),
 		Some(&new),
+		seconds[1],
 	)?;
 	let whole = sha256(&fs::read(&new)?) == hash;
 	// Asks the new one to start and say its version, so a file that cannot run here never gets in.
@@ -112,19 +124,12 @@ fn fetch(home: &Path) -> io::Result<Option<String>> {
 	Ok(Some(version.into()))
 }
 
-fn get(name: &str, to: Option<&Path>) -> io::Result<String> {
+fn get(name: &str, to: Option<&Path>, seconds: u32) -> io::Result<String> {
 	let mut curl = curl();
 	let kind = RELEASES.split(':').next().unwrap_or_default();
-	curl.args([
-		"-q",
-		"-fsSL",
-		"--connect-timeout",
-		"15",
-		"--max-time",
-		"600",
-	])
-	.args(["--max-filesize", "52428800", "--proto"])
-	.arg(format!("={kind}"));
+	curl.args(["-q", "-fsSL", "--max-time", &seconds.to_string()])
+		.args(["--max-filesize", "52428800", "--proto"])
+		.arg(format!("={kind}"));
 	if let Some(file) = to {
 		curl.arg("-o").arg(file);
 	}
