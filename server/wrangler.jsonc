@@ -7,5 +7,5 @@
 	"r2_buckets": [{ "binding": "CLIPS", "bucket_name": "klips" }],
 	// The free plan of R2 ends at 10 GB. The secret KEY is any long random text: wrangler pages secret put KEY
 	// Text, because Pages drops numbers. A link works for DAYS; LINK_LIFE in src/link.rs says the same.
-	"vars": { "LIMIT_GB": "9", "PERSON_GB": "2", "PERSON_CLIPS": "40", "DAYS": "3" }
+	"vars": { "LIMIT_GB": "9", "PERSON_GB": "2", "PERSON_CLIPS": "40", "DAYS": "3", "REPORTS": "3" }
 }

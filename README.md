@@ -101,7 +101,7 @@ npx wrangler@4 pages dev --port 8799
 
 Build Klips with `KLIPS_SERVER` set to `http://127.0.0.1:8799` and it will send links there.
 
-One person can keep 2 GB and 40 clips at a time, less when the server gets full, and only videos get in. `node --test server/test.mjs` tries to break these limits.
+One person can keep 2 GB and 40 clips at a time, less when the server gets full, and only videos get in. Anybody can report a clip on its page, and it goes away when 3 people have done that. The reports lie in the bucket under `reports/`. `node --test server/test.mjs` tries to break these limits.
 
 The limits and the number of days are in `server/wrangler.jsonc`. If you change the days, change `LINK_LIFE` in `src/link.rs` too. `server/old-address.jsonc` is for the old address: it sends people to the new one and removes old clips every night.
 

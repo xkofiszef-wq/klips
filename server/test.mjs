@@ -11,7 +11,7 @@ function bucket() {
 	const files = new Map();
 	return {
 		files, calls: 0,
-		async list() { this.calls++; await null; return { objects: [...files].map(([key, file]) => ({ key, ...file })), truncated: false }; },
+		async list({ prefix = '' }) { this.calls++; await null; return { objects: [...files].filter(([key]) => key.startsWith(prefix)).map(([key, file]) => ({ key, ...file })), truncated: false }; },
 		async head(key) { this.calls++; return files.get(key) ?? null; },
 		async get(key, { range }) { this.calls++; const file = files.get(key); return file && { text: async () => file.start.slice(range.offset, range.offset + range.length) }; },
 		async put(key, body, more) { this.calls++; const size = this.next, start = await new Response(body).text(); await sleep(5); files.set(key, { start, size, uploaded: Date.now(), ...more }); },
@@ -19,14 +19,15 @@ function bucket() {
 	};
 }
 function world() {
-	const CLIPS = bucket(), env = { CLIPS, KEY: 'secret', LIMIT_GB: '9', PERSON_GB: '2', PERSON_CLIPS: '40', DAYS: '3' };
+	const CLIPS = bucket(), env = { CLIPS, KEY: 'secret', LIMIT_GB: '9', PERSON_GB: '2', PERSON_CLIPS: '40', DAYS: '3', REPORTS: '3' };
 	const ask = (method, path, address, size, body = '\0\0\0 ftypisom', key = 'a') => {
 		if (size) CLIPS.next = size;
 		const headers = { authorization: `Bearer ${key.repeat(32)}`, 'cf-connecting-ip': address, 'content-length': `${size ?? 0}` };
 		return server.fetch(new Request(SITE + path, { method, headers, body: method === 'PUT' ? body : undefined }), env);
 	};
 	const used = () => [...CLIPS.files.values()].reduce((all, file) => all + file.size, 0);
-	return { CLIPS, env, ask, used, send: (address, size = 90 * MB, body) => ask('PUT', '/new', address, size, body) };
+	const report = (path, address, origin = SITE) => server.fetch(new Request(SITE + path, { method: 'POST', headers: { origin, 'cf-connecting-ip': address } }), env);
+	return { CLIPS, env, ask, used, report, send: (address, size = 90 * MB, body) => ask('PUT', '/new', address, size, body) };
 }
 
 test('a normal clip comes and goes', async () => {
@@ -74,6 +75,20 @@ test('asking all the time costs nothing', async () => {
 	assert.equal((await ask('DELETE', '/aaaaaaaaaaaa', '6.0.0.1')).status, 429);
 	assert.equal(CLIPS.calls, before);
 	assert.equal((await ask('DELETE', '/aaaaaaaaaaaa', '6.0.0.2')).status, 200);
+});
+
+test('three people can report a clip away, one cannot', async () => {
+	const { send, report, CLIPS } = world(), path = new URL(await (await send('8.0.0.1')).text()).pathname;
+	const there = () => [...CLIPS.files.keys()].some(key => key.endsWith('.mp4'));
+	for (let i = 0; i < 5; i++) assert.equal((await report(path, '8.0.0.2')).status, 303);
+	for (let i = 3; i < 9; i++) assert.equal((await report(path, `8.0.0.${i}`, 'https://evil.test')).status, 403);
+	await report(path, '8.0.0.3');
+	assert.ok(there());
+	await report(path, '8.0.0.4');
+	assert.ok(!there());
+	const before = CLIPS.files.size;
+	await report(path, '8.0.0.5');
+	assert.equal(CLIPS.files.size, before);
 });
 
 test('the old address takes nothing', async () => {

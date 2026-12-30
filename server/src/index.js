@@ -93,7 +93,7 @@ async function add(request, env, url, by, from) {
 	}
 	return text(201, place(url, clip, id));
 }
-const HEADERS = { 'content-type': 'text/html; charset=utf-8', vary: 'accept-language', 'content-security-policy': "default-src 'none'; style-src 'self'; font-src 'self'; media-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'" };
+const HEADERS = { 'content-type': 'text/html; charset=utf-8', vary: 'accept-language', 'content-security-policy': "default-src 'none'; style-src 'self'; font-src 'self'; media-src 'self'; img-src 'self'; base-uri 'none'; form-action 'self'" };
 /** One page in the look of public/style.css. */
 const page = (polish, title, head, body, status = 200) => new Response(`<!doctype html>
 <html lang="${polish ? 'pl' : 'en'}" data-theme="gold">
@@ -115,6 +115,21 @@ const gone = polish => page(polish, 'Klips', '', `<main class="wide gone">
 <p>${polish ? 'Linki działają 3 dni. Poproś o nowy.' : 'Links work for 3 days. Ask for a new one.'}</p>
 <a class="act" href="/">${polish ? 'Co to jest Klips?' : 'What is Klips?'}</a>
 </main>`, 404);
+
+/** Each person counts once. When REPORTS people say that a clip should not be here, it goes away. */
+async function report(request, env, url, id) {
+	// Only from our own page, so another site cannot make its visitors report.
+	if (!env.KEY || request.headers.get('origin') !== url.origin) return text(403, 'Report it on the page of the clip.');
+	const from = await person(request, env);
+	if (tooOften(from)) return text(429, 'Too many requests.');
+	const file = await env.CLIPS.head(`${id}.mp4`);
+	if (file) {
+		await env.CLIPS.put(`reports/${id}/${from}`, '');
+		const { objects } = await env.CLIPS.list({ prefix: `reports/${id}/` });
+		if (objects.length >= env.REPORTS) await env.CLIPS.delete([`${id}.mp4`, `${id}.jpg`]);
+	}
+	return Response.redirect(`${url.origin}${url.pathname}?reported`, 303);
+}
 
 async function show(request, env, url, id) {
 	const file = await env.CLIPS.head(`${id}.mp4`), polish = speaksPolish(request);
@@ -145,6 +160,9 @@ async function show(request, env, url, id) {
 <div><h1>${title}</h1><p>${player && `<b>${safe(player)}</b>`}${game && `<span>${safe(game)}</span>`}<span>${ends}</span></p></div>
 <a class="act main" href="/${id}.mp4?download">${polish ? 'Pobierz' : 'Download'}</a>
 </div>
+${url.search === '?reported' ? `<p class="report" role="status">${polish ? 'Dzięki, zgłoszenie doszło.' : 'Thanks, we got your report.'}</p>` : `<details class="report"><summary>${polish ? 'Zgłoś ten klip' : 'Report this clip'}</summary>
+<form method="post"><p>${polish ? `Zgłoś, jeśli tego filmu nie powinno tu być. Klip znika, gdy zgłoszą go ${env.REPORTS} osoby.` : `Report it if this video should not be here. A clip goes away when ${env.REPORTS} people report it.`}</p>
+<button class="act">${polish ? 'Wyślij zgłoszenie' : 'Send the report'}</button></form></details>`}
 </main>`);
 }
 async function send(request, env, key, type) {
@@ -176,6 +194,7 @@ export default {
 			return type ? send(request, env, `${id}.${type}`, type) : show(request, env, url, id);
 		}
 		if (env.MOVED) return text(410, 'Get the newest Klips.');
+		if (method === 'POST' && id && !type) return report(request, env, url, id);
 		const by = await owner(request), from = await person(request, env);
 		if (!env.KEY || !by) return text(403, 'Wrong key.');
 		if (tooOften(from)) return text(429, 'Too many requests.');
