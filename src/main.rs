@@ -37,6 +37,9 @@ use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
 use windows_sys::Win32::System::Threading::{
 	CreateEventW, INFINITE, SetEvent, WaitForSingleObject,
 };
+use windows_sys::Win32::UI::HiDpi::{
+	DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
+};
 use windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
 
 /// Things only the main thread can do.
@@ -48,8 +51,8 @@ enum Main {
 	Look,
 	/// A new version waits and nobody needs Klips right now.
 	Update {
-		/// From the menu: also with an open window.
-		asked: bool,
+		/// From the menu: also with an open window. What the user sees meanwhile.
+		asked: Option<popup::Updating>,
 	},
 	Quit,
 }
@@ -157,7 +160,10 @@ fn main() {
 		let right = after("--check").is_some_and(|v| v == env!("CARGO_PKG_VERSION"));
 		std::process::exit(if right { 0 } else { 1 });
 	}
+	// Before the first window, so that nothing is blurry on a screen with bigger text.
+	unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
 	if let Some(pid) = after("--watch").and_then(|p| p.parse().ok()) {
+		system::speak(Settings::load().language);
 		return update::watch(pid, has("--hidden"));
 	}
 	let updated = has("--updated");
@@ -176,13 +182,13 @@ fn start(hidden: bool, updated: bool) -> Result<(), String> {
 	let Some(second_start) = only_one() else {
 		return Ok(());
 	};
-	if !updated && update::at_start(hidden) {
-		return Ok(());
-	}
 	// Without a name of its own the taskbar shows the icon it remembers from the shortcut, even after it changed.
 	unsafe { SetCurrentProcessExplicitAppUserModelID(system::wide("Klips.Klips").as_ptr()) };
 	let settings = Settings::load();
 	system::speak(settings.language);
+	if !updated && update::at_start(hidden) {
+		return Ok(());
+	}
 	system::ffmpeg().arg("-version").output().map_err(|_| {
 		say(
 			"Klips needs ffmpeg. Install it with: winget install Gyan.FFmpeg",
@@ -351,11 +357,11 @@ fn start(hidden: bool, updated: bool) -> Result<(), String> {
 				}
 			}
 			Tao::UserEvent(Main::Update { asked }) => {
-				if (asked || window.is_none()) && update::install(window.is_none()) {
+				if (asked.is_some() || window.is_none()) && update::install(window.is_none()) {
 					window = None;
 					app.engine.finish();
 					*flow = ControlFlow::Exit;
-				} else if asked {
+				} else if asked.is_some() {
 					app.note(
 						say("The update did not work", "Aktualizacja się nie udała").into(),
 						say("Try again in a while.", "Spróbuj za jakiś czas.").into(),
@@ -410,6 +416,7 @@ impl App {
 			},
 			icon: game.map(|g| g.exe),
 			settings: self.engine.settings(),
+			busy: false,
 		});
 	}
 
@@ -420,10 +427,14 @@ impl App {
 			say("Looking for a new version", "Szukam nowej wersji").into(),
 			old.clone(),
 		);
-		let (title, text) = match update::look() {
+		let free = || !self.engine.busy() && self.sending.load(Ordering::SeqCst) == 0;
+		let mut shown = None;
+		let found = update::look(|new| shown = free().then(|| popup::updating(new)));
+		let (title, text) = match found {
 			Ok(Some(new)) => {
-				if !self.engine.busy() && self.sending.load(Ordering::SeqCst) == 0 {
-					return self.send(Main::Update { asked: true });
+				if free() {
+					let asked = shown.or_else(|| Some(popup::updating(&new)));
+					return self.send(Main::Update { asked });
 				}
 				let wait = say(
 					"Klips is still recording or saving. Click again when it is done.",
@@ -904,7 +915,7 @@ fn tick(app: &App) {
 			&& !app.engine.busy()
 			&& app.sending.load(Ordering::SeqCst) == 0
 		{
-			app.send(Main::Update { asked: false });
+			app.send(Main::Update { asked: None });
 		}
 		app.send(Main::Refresh);
 		if app.page_ready.load(Ordering::Relaxed) {

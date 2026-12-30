@@ -2,10 +2,10 @@
 //! and it is left out of recordings.
 
 use crate::settings::{Corner, Settings};
-use crate::system::{log, wide};
+use crate::system::{log, say, wide};
 use std::path::PathBuf;
 use std::ptr::{null, null_mut};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::thread::{self, sleep};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::*;
@@ -21,6 +21,31 @@ pub struct Note {
 	/// The program whose icon is shown.
 	pub icon: Option<PathBuf>,
 	pub settings: Settings,
+	/// In the middle of the screen with a moving bar, until `waiting` ends it.
+	pub busy: bool,
+}
+
+/// Shows that Klips is updating for as long as this lives.
+pub struct Updating {
+	_stay: Sender<()>,
+}
+
+pub fn updating(version: &str) -> Updating {
+	let (_stay, end) = channel::<()>();
+	let text = say("This takes a moment.", "To potrwa chwilę.");
+	let note = Note {
+		title: say("Klips is updating", "Klips się aktualizuje").into(),
+		text: format!("{} {version}. {text}", say("Version", "Wersja")),
+		icon: std::env::current_exe().ok(),
+		settings: Settings::load(),
+		busy: true,
+	};
+	thread::spawn(move || unsafe {
+		show(&note, &mut || {
+			end.try_recv() == Err(TryRecvError::Disconnected)
+		});
+	});
+	Updating { _stay }
 }
 
 const MOVE: f32 = 0.28;
@@ -84,7 +109,7 @@ unsafe fn show(note: &Note, waiting: &mut dyn FnMut() -> bool) {
 		}
 		let left = if icon.is_null() { px(18.0) } else { px(66.0) };
 		let width = (left + widths[0].max(widths[1]) + px(22.0)).min(px(460.0));
-		let height = px(64.0);
+		let height = px(if note.busy { 84.0 } else { 64.0 });
 
 		let mut info: BITMAPINFO = std::mem::zeroed();
 		info.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
@@ -113,7 +138,7 @@ unsafe fn show(note: &Note, waiting: &mut dyn FnMut() -> bool) {
 				DrawIconEx(
 					memory,
 					px(15.0),
-					(height - side) / 2,
+					px(14.0),
 					icon,
 					side,
 					side,
@@ -147,7 +172,7 @@ unsafe fn show(note: &Note, waiting: &mut dyn FnMut() -> bool) {
 			let pixels =
 				std::slice::from_raw_parts_mut(bits.cast::<[u8; 4]>(), (width * height) as usize);
 			round_corners(pixels, width as usize, 7.0 * scale);
-			slide(note, memory, width, height, px(18.0), waiting);
+			slide(note, memory, pixels, [width, height], &px, waiting);
 			SelectObject(memory, old);
 		}
 		DeleteObject(bitmap);
@@ -180,12 +205,13 @@ fn round_corners(pixels: &mut [[u8; 4]], width: usize, radius: f32) {
 unsafe fn slide(
 	note: &Note,
 	picture: HDC,
-	width: i32,
-	height: i32,
-	gap: i32,
+	pixels: &mut [[u8; 4]],
+	[width, height]: [i32; 2],
+	px: &dyn Fn(f32) -> i32,
 	waiting: &mut dyn FnMut() -> bool,
 ) {
 	unsafe {
+		let gap = px(18.0);
 		let class = wide("KlipsNote");
 		let mut kind: WNDCLASSW = std::mem::zeroed();
 		kind.lpfnWndProc = Some(DefWindowProcW);
@@ -234,13 +260,21 @@ unsafe fn slide(
 		} else {
 			area.top + gap
 		};
+		let (x, y) = if note.busy {
+			(
+				(area.left + area.right - width) / 2,
+				(area.top + area.bottom - height) / 2,
+			)
+		} else {
+			(x, y)
+		};
 
 		let size = SIZE {
 			cx: width,
 			cy: height,
 		};
 		let place = |shown: f32| {
-			let away = if note.settings.calm {
+			let away = if note.settings.calm || note.busy {
 				0.0
 			} else {
 				(1.0 - shown) * gap as f32 * 2.0
@@ -270,14 +304,36 @@ unsafe fn slide(
 		place(0.0);
 		ShowWindow(window, SW_SHOWNOACTIVATE);
 		let started = Instant::now();
-		let mut long = note.settings.popup_seconds as f32;
+		let mut long = if note.busy {
+			f32::INFINITY
+		} else {
+			note.settings.popup_seconds as f32
+		};
 		loop {
 			let at = started.elapsed().as_secs_f32();
 			if at > 1.0 && at + MOVE < long && waiting() {
 				long = at + MOVE;
 			}
+			if note.busy {
+				let (line, side) = ([px(66.0), width - px(22.0)], px(64.0));
+				let theme = note.settings.theme;
+				let [(r, g, b), (r2, g2, b2)] = [theme.accent(), theme.deck()];
+				let faint = |ink: u8, ground: u8| (ink as u16 / 5 + ground as u16 * 4 / 5) as u8;
+				// There and back, a third of the line long.
+				let from = (0.5 - 0.5 * (at * 2.2).cos()) * 0.67;
+				for i in 0..(line[1] - line[0]) * px(4.0) {
+					let (along, down) = (i % (line[1] - line[0]), i / (line[1] - line[0]));
+					let place = along as f32 / (line[1] - line[0]) as f32;
+					pixels[((side + down) * width + line[0] + along) as usize] =
+						if (from..from + 0.33).contains(&place) {
+							[b, g, r, 255]
+						} else {
+							[faint(b, b2), faint(g, g2), faint(r, r2), 255]
+						};
+				}
+			}
 			let part = (at / MOVE).min((long - at) / MOVE).clamp(0.0, 1.0);
-			let moving = at < MOVE + 0.05 || at > long - MOVE - 0.05;
+			let moving = note.busy || at < MOVE + 0.05 || at > long - MOVE - 0.05;
 			if moving {
 				// Fast at first, then it settles.
 				place(1.0 - (1.0 - part).powi(3));

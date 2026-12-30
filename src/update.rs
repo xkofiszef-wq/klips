@@ -5,11 +5,13 @@
 //! shortcut: only klips.exe is replaced, a new ffmpeg needs the whole installer again.
 
 use crate::link::curl;
-use crate::system::{command, log};
+use crate::popup::{self, Updating};
+use crate::system::{command, log, wide};
 use std::fs;
 use std::io;
+use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command};
 use std::ptr::{null, null_mut};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -18,7 +20,10 @@ use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::CloseHandle;
 use windows_sys::Win32::Security::Cryptography::*;
 use windows_sys::Win32::System::Threading::{
-	OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
+	OpenProcess, PROCESS_SYNCHRONIZE, WaitForInputIdle, WaitForSingleObject,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+	FindWindowExW, GetWindowThreadProcessId, IsWindowVisible,
 };
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -67,10 +72,11 @@ pub fn installed() -> bool {
 }
 
 /// The user asks for a new version, so one that failed before gets another chance.
-pub fn look() -> io::Result<Option<String>> {
+/// `found` hears about it before the download.
+pub fn look(found: impl FnOnce(&str)) -> io::Result<Option<String>> {
 	let home = home().ok_or(io::ErrorKind::NotFound)?;
 	let _ = fs::remove_file(home.join("klips.bad.txt"));
-	let found = fetch(&home, [20, 120]).inspect_err(|e| log(&format!("update: {e}")))?;
+	let found = fetch(&home, [20, 120], found).inspect_err(|e| log(&format!("update: {e}")))?;
 	READY.store(found.is_some(), Ordering::Relaxed);
 	log(&format!("update: asked for, found {found:?}"));
 	Ok(found)
@@ -80,7 +86,8 @@ pub fn look() -> io::Result<Option<String>> {
 /// Without the internet, or with a slow one, Klips opens as it is and `run` tries again later.
 pub fn at_start(hidden: bool) -> bool {
 	let Some(home) = home() else { return false };
-	if let Err(e) = fetch(&home, [5, 20]) {
+	let mut shown = None;
+	if let Err(e) = fetch(&home, [5, 20], |new| shown = Some(popup::updating(new))) {
 		log(&format!("update: {e}"));
 	}
 	install(hidden)
@@ -99,7 +106,7 @@ pub fn run(just_updated: bool) {
 			.output();
 	}
 	loop {
-		match fetch(&home, [60, 600]) {
+		match fetch(&home, [60, 600], |_| {}) {
 			Ok(Some(version)) => {
 				log(&format!("update: {version} is ready"));
 				READY.store(true, Ordering::Relaxed);
@@ -113,7 +120,7 @@ pub fn run(just_updated: bool) {
 
 /// `seconds` is how long the note and the program may take.
 /// One at a time, because they all write the same file.
-fn fetch(home: &Path, seconds: [u32; 2]) -> io::Result<Option<String>> {
+fn fetch(home: &Path, seconds: [u32; 2], found: impl FnOnce(&str)) -> io::Result<Option<String>> {
 	static ONE: Mutex<()> = Mutex::new(());
 	let _one = ONE.lock().unwrap();
 	let note = get("latest/download/latest.txt", None, seconds[0])?;
@@ -123,6 +130,7 @@ fn fetch(home: &Path, seconds: [u32; 2]) -> io::Result<Option<String>> {
 	if !wanted(home, version) {
 		return Ok(None);
 	}
+	found(version);
 	if staged(home).as_deref() == Some(version) {
 		return Ok(Some(version.into()));
 	}
@@ -204,6 +212,9 @@ pub fn install(hidden: bool) -> bool {
 /// Runs in the old version: starts the new one when `pid` has closed, and comes back if it fails.
 pub fn watch(pid: u32, hidden: bool) {
 	let Some(home) = home() else { return };
+	let version = fs::read_to_string(home.join("klips.new.txt")).ok();
+	let version = version.as_deref().and_then(|n| read_note(n, KEY));
+	let shown = version.map(|(version, _)| popup::updating(version));
 	unsafe {
 		let process = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
 		if !process.is_null() {
@@ -212,7 +223,7 @@ pub fn watch(pid: u32, hidden: bool) {
 		}
 	}
 	let [exe, old, note] = ["klips.exe", "klips.old.exe", "klips.new.txt"].map(|n| home.join(n));
-	if runs(start(&exe, hidden).arg("--updated")) {
+	if runs(start(&exe, hidden).arg("--updated"), hidden, shown) {
 		let _ = fs::remove_file(note);
 		return;
 	}
@@ -230,7 +241,7 @@ pub fn watch(pid: u32, hidden: bool) {
 }
 
 /// Still there after the trial, or closed by the user in the meantime.
-fn runs(program: &mut Command) -> bool {
+fn runs(program: &mut Command, hidden: bool, mut shown: Option<Updating>) -> bool {
 	let Ok(mut child) = program.spawn() else {
 		return false;
 	};
@@ -240,8 +251,32 @@ fn runs(program: &mut Command) -> bool {
 			Ok(Some(status)) => return status.success(),
 			_ => sleep(Duration::from_millis(200)),
 		}
+		if shown.is_some() && is_open(&child, hidden) {
+			shown = None;
+		}
 	}
 	true
+}
+
+/// Its window can be seen, or it sits next to the clock and listens.
+fn is_open(program: &Child, hidden: bool) -> bool {
+	if hidden {
+		return unsafe { WaitForInputIdle(program.as_raw_handle(), 0) } == 0;
+	}
+	let (mut window, title) = (null_mut(), wide("Klips"));
+	loop {
+		unsafe {
+			window = FindWindowExW(null_mut(), window, null(), title.as_ptr());
+			if window.is_null() {
+				return false;
+			}
+			let mut owner = 0;
+			GetWindowThreadProcessId(window, &mut owner);
+			if owner == program.id() && IsWindowVisible(window) != 0 {
+				return true;
+			}
+		}
+	}
 }
 
 fn start(exe: &Path, hidden: bool) -> Command {

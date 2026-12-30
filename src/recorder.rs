@@ -310,16 +310,21 @@ impl Engine {
 	}
 
 	pub fn state(&self) -> State {
-		let problem = self.picture_problem.lock().unwrap().clone();
+		// One lock at a time: inside State { ... } each of them would last to the closing bracket, and `plan` needs them too.
+		let waiting = self.settings().clipping && self.plan().is_none();
+		let buffered = self.ring.lock().unwrap().seconds();
+		let game = self.game.lock().unwrap().as_ref().map(|g| g.name.clone());
+		let recording = self.recording.lock().unwrap().as_ref().map(|r| r.since);
+		let picture = self.picture_problem.lock().unwrap().clone();
+		let sound = self.sound_problem.lock().unwrap().clone();
 		State {
 			live: self.is_live(),
-			buffered: self.ring.lock().unwrap().seconds(),
-			game: self.game.lock().unwrap().as_ref().map(|g| g.name.clone()),
-			waiting: self.settings().clipping && self.plan().is_none(),
+			buffered,
+			game,
+			waiting,
 			mic_level: self.mic_level.load(Ordering::Relaxed),
-			recording: (self.recording.lock().unwrap().as_ref())
-				.map(|r| r.since.elapsed().as_secs_f32()),
-			problem: problem.or_else(|| self.sound_problem.lock().unwrap().clone()),
+			recording: recording.map(|since| since.elapsed().as_secs_f32()),
+			problem: picture.or(sound),
 			saving: self.jobs.load(Ordering::Relaxed),
 		}
 	}
@@ -887,6 +892,26 @@ fn plan(
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn tells_its_state_with_clips_on() {
+		let (done, answer) = std::sync::mpsc::channel();
+		thread::spawn(move || {
+			for capture in [Capture::Screen, Capture::Game] {
+				let settings = Settings {
+					clipping: true,
+					capture,
+					..Settings::default()
+				};
+				let engine = Engine::new(settings, vec![(1920, 1080, 60)], |_| {});
+				engine.encoders.get_or_init(Encoders::default);
+				let _ = done.send(engine.state().waiting);
+			}
+		});
+		let next = || answer.recv_timeout(Duration::from_secs(5));
+		assert_eq!(next(), Ok(false));
+		assert_eq!(next(), Ok(true));
+	}
 	use crate::settings::PcSound;
 
 	fn packet(pid: u16, keyframe: bool) -> [u8; PACKET] {
