@@ -314,7 +314,7 @@ impl Engine {
 		State {
 			live: self.is_live(),
 			buffered: self.ring.lock().unwrap().seconds(),
-			game: self.game().map(|g| g.name),
+			game: self.game.lock().unwrap().as_ref().map(|g| g.name.clone()),
 			waiting: self.settings().clipping && self.plan().is_none(),
 			mic_level: self.mic_level.load(Ordering::Relaxed),
 			recording: (self.recording.lock().unwrap().as_ref())

@@ -1,7 +1,7 @@
 //! Notices when a game starts and which window it plays in.
 
 use crate::settings::Settings;
-use crate::system::{app_name, log, program_path, wide};
+use crate::system::{app_name, log, processes, program_path, wide};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
@@ -31,6 +31,10 @@ pub struct Watch {
 	/// Programs Windows itself knows as games, in lower case.
 	known: Vec<String>,
 	last_pid: u32,
+	/// How many times this program was in front without being known as a game.
+	looks: u32,
+	/// The files next to the program are those of a game.
+	built_as_game: bool,
 	minimized: Option<Instant>,
 	size: (u32, u32),
 }
@@ -66,14 +70,21 @@ impl Watch {
 		if window.is_null() || pid == std::process::id() {
 			return None;
 		}
+		// Some anti-cheats hide where their game is, but its file name can still be seen.
+		let exe = program_path(pid).or_else(|| Some(processes().remove(&pid)?.exe.into()))?;
 		if pid != self.last_pid {
-			// Windows adds a game to its list when it starts.
 			self.last_pid = pid;
+			self.looks = 0;
+			self.built_as_game = built_as_game(&exe);
+		}
+		// Windows adds a new game to its list only some time after the start.
+		if self.looks < 60 {
+			self.looks += 1;
 			self.known = games_windows_knows();
 		}
-		let exe = program_path(pid)?;
 		let mine = settings.more_games.iter().any(|g| same_file(&exe, g));
-		if !allowed(&exe, settings) || !(mine || looks_like_game(&exe, &class(window), &self.known))
+		if !allowed(&exe, settings)
+			|| !(mine || looks_like_game(&exe, &class(window), &self.known, self.built_as_game))
 		{
 			return None;
 		}
@@ -105,7 +116,30 @@ pub fn file_name(exe: &Path) -> String {
 		.into_owned()
 }
 
-fn looks_like_game(exe: &Path, class: &str, known: &[String]) -> bool {
+/// Game engines, Steam and anti-cheats leave files next to the game, wherever it is installed.
+fn built_as_game(exe: &Path) -> bool {
+	const SIGNS: [&str; 5] = [
+		"UnityPlayer.dll",
+		"steam_api64.dll",
+		"steam_api.dll",
+		"BattlEye",
+		"EasyAntiCheat",
+	];
+	let name = file_name(exe).to_lowercase();
+	let has_sign = |f: &Path| SIGNS.iter().any(|s| f.join(s).exists());
+	let Some(folder) = exe.parent().filter(|f| f.is_absolute()) else {
+		return false;
+	};
+	// One folder up only from win64 and the like: anti-cheats also live right in Program Files, next to everything else.
+	let inner = ["win64", "win32", "x64", "bin", "bin64"]
+		.iter()
+		.any(|n| same_file(folder, n));
+	name.ends_with("-win64-shipping.exe")
+		|| has_sign(folder)
+		|| (inner && folder.parent().is_some_and(has_sign))
+}
+
+fn looks_like_game(exe: &Path, class: &str, known: &[String], built_as_game: bool) -> bool {
 	let path = exe.to_string_lossy().to_lowercase();
 	match file_name(exe).to_lowercase().as_str() {
 		// Java runs everything; the game draws in a GLFW window, the old versions in LWJGL.
@@ -132,7 +166,11 @@ fn looks_like_game(exe: &Path, class: &str, known: &[String]) -> bool {
 		"\\ea games\\",
 	];
 	!NOT_GAMES.iter().any(|n| path.contains(n))
-		&& (known.contains(&path) || FOLDERS.iter().any(|f| path.contains(f)))
+		&& (built_as_game
+			|| known
+				.iter()
+				.any(|k| *k == path || (exe.is_relative() && same_file(Path::new(k), &path)))
+			|| FOLDERS.iter().any(|f| path.contains(f)))
 }
 
 /// The list the Windows Game Bar keeps.
@@ -237,9 +275,16 @@ mod tests {
 	#[test]
 	fn tells_games_from_programs() {
 		let known = [r"d:\games\tlou-i.exe".to_string()];
-		let game = |path: &str, class: &str| looks_like_game(Path::new(path), class, &known);
+		let game = |path: &str, class: &str| looks_like_game(Path::new(path), class, &known, false);
 		assert!(game(r"D:\Games\tlou-i.exe", ""));
 		assert!(game(r"C:\Steam\steamapps\common\RDR2\RDR2.exe", ""));
+		assert!(game(
+			r"C:\Program Files (x86)\Steam\steamapps\common\Enlisted\win64\enlisted.exe",
+			""
+		));
+		// Only the name is known when an anti-cheat hides the rest.
+		assert!(game("tlou-i.exe", ""));
+		assert!(!game("other.exe", ""));
 		assert!(game(r"C:\jdk\bin\javaw.exe", "GLFW30"));
 		assert!(!game(r"C:\jdk\bin\javaw.exe", "SunAwtFrame"));
 		assert!(!game(
@@ -247,5 +292,18 @@ mod tests {
 			""
 		));
 		assert!(!game(r"C:\Discord\Discord.exe", "Chrome_WidgetWin_1"));
+	}
+
+	#[test]
+	fn knows_a_game_by_its_files() {
+		let folder = std::env::temp_dir().join(format!("klips-signs-{}", std::process::id()));
+		std::fs::create_dir_all(folder.join("BattlEye")).unwrap();
+		std::fs::create_dir_all(folder.join("win64")).unwrap();
+		let found = built_as_game(&folder.join(r"win64\enlisted.exe"));
+		let other = built_as_game(&folder.join(r"Notes\notes.exe"));
+		std::fs::remove_dir_all(&folder).unwrap();
+		assert!(found && !other);
+		assert!(!built_as_game(&folder.join(r"win64\enlisted.exe")));
+		assert!(!built_as_game(Path::new("enlisted.exe")));
 	}
 }

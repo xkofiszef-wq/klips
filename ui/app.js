@@ -101,7 +101,7 @@ function showPlace() {
 }
 function showBar() {
 	const { live, buffered, recording, problem, game, waiting } = state;
-	const text = !S ? '' : waiting ? t('Waiting for a game') : live && game ? game : live ? t('Whole screen') : S.clipping ? t('Starting') : t('Clips are off');
+	const text = !S ? '' : waiting ? t('Waiting for a game') : live && game ? S.capture === 'screen' ? t('Whole screen: {0}', game) : game : live ? t('Whole screen') : S.clipping ? t('Starting') : t('Clips are off');
 	const status = $('#status');
 	status.className = waiting ? 'waiting' : live ? 'live' : '';
 	status.dataset.tip = waiting ? t('Klips waits for a game. You can change this in Settings.') : live ? t('Recording: {0}', text) : text;
@@ -975,19 +975,29 @@ function keyButton(name, key, changed, global = true) {
 		const stop = value => {
 			removeEventListener('keydown', down, true);
 			removeEventListener('keyup', up, true);
-			removeEventListener('pointerdown', stop0, true);
+			removeEventListener('mousedown', click, true);
 			button.classList.remove('listening');
 			button.textContent = key?.label ?? t('Not set');
 			if (value !== undefined) changed(value);
 			ask('hold_keys', { on: false });
 		};
-		const stop0 = () => stop();
+		const save = (e, vk, label) => {
+			const mods = global ? [[e.ctrlKey, 2, 'Ctrl'], [e.altKey, 1, 'Alt'], [e.shiftKey, 4, 'Shift'], [e.metaKey, 8, 'Win']].filter(m => m[0]) : [];
+			stop({ mods: mods.reduce((sum, m) => sum + m[1], 0), vk, label: [...mods.map(m => m[2]), label].join(' + ') });
+		};
+		// The middle button and the ones on the side; left and right stay for clicking.
+		const click = e => {
+			const at = [1, 3, 4].indexOf(e.button);
+			if (at < 0) return stop();
+			e.preventDefault();
+			e.stopImmediatePropagation();
+			save(e, 4 + at, t('Mouse {0}', 3 + at));
+		};
 		const take = e => {
-			const mods = [[e.ctrlKey, 2, 'Ctrl'], [e.altKey, 1, 'Alt'], [e.shiftKey, 4, 'Shift'], [e.metaKey, 8, 'Win']].filter(m => m[0]);
 			const types = /^(Key|Digit|Space|Enter|Tab|Backquote|Minus|Equal|Bracket|Backslash|Semicolon|Quote|Comma|Period|Slash|Arrow)/.test(e.code);
 			if (global && types && !e.altKey && !e.ctrlKey && !e.metaKey) return toast({ text: t('Hold Ctrl or Alt with this key, otherwise it stops working in every other program.'), good: false });
 			const label = KEY_NAMES[e.code] ?? e.code.replace(/^Key|^Digit/, '').replace(/^Numpad/, 'Num ');
-			stop({ mods: global ? mods.reduce((sum, m) => sum + m[1], 0) : 0, vk: e.keyCode, label: [...(global ? mods.map(m => m[2]) : []), label].join(' + ') });
+			save(e, e.keyCode, label);
 		};
 		const down = e => {
 			e.preventDefault();
@@ -1001,7 +1011,7 @@ function keyButton(name, key, changed, global = true) {
 		const up = e => { if (e.code === 'PrintScreen') take(e); };
 		addEventListener('keydown', down, true);
 		addEventListener('keyup', up, true);
-		addEventListener('pointerdown', stop0, true);
+		addEventListener('mousedown', click, true);
 	};
 	return button;
 }
@@ -1070,7 +1080,7 @@ function sections() {
 			S.capture === 'game' && state.game && row(t('Now playing: {0}', state.game), t('Not a game? Klips will leave it alone.'), el('button.act', { onclick: () => ask('not_a_game') }, t('Not a game')), '.sub'),
 			S.capture === 'game' && S.not_games.length > 0 && row(t('Left alone'), '', chips(S.not_games.map(nameOf), name => without('not_games', S.not_games.find(exe => nameOf(exe) === name))), '.sub'),
 			...S.clips.map((c, i) => el('div.row', {},
-				el('div', {}, el('b', {}, t(i ? 'Another clip key' : 'Clip key')), takenNote(c.key) || (!i && el('small', {}, t('Each key can save a different length.')))),
+				el('div', {}, el('b', {}, t(i ? 'Another clip key' : 'Clip key')), takenNote(c.key) || (!i && el('small', {}, t('Each key can save a different length. Mouse buttons work too.')))),
 				el('div', {}, list(`${t('Clip length')} ${i + 1}`, c.seconds, lengths(c.seconds), v => clip(i)({ seconds: Number(v) })), keyButton(`${t('Clip key')} ${i + 1}`, c.key, key => clip(i)({ key })),
 					S.clips.length > 1 && el('button.plain', { 'data-tip': t('Remove'), 'aria-label': `${t('Remove')} ${i + 1}`, onclick: () => pick({ clips: S.clips.filter((_, j) => j !== i) }) }, icon('x'))))),
 			S.clips.length < 5 && el('div.row', {}, el('div'), el('div', {}, el('button.act', { onclick: () => pick({ clips: [...S.clips, { key: null, seconds: 60 }] }) }, icon('plus'), t('Add a clip key')))),
@@ -1270,6 +1280,8 @@ addEventListener('keydown', e => {
 	if (e.key === 'PageDown') player.turn(1);
 });
 addEventListener('contextmenu', e => { if (!e.target.closest('input')) e.preventDefault(); });
+// The side buttons would go back a page.
+addEventListener('mouseup', e => { if (e.button > 2) e.preventDefault(); });
 addEventListener('dragstart', e => e.preventDefault());
 
 function toast({ text, good }) {

@@ -11,7 +11,7 @@ It runs on 64-bit Windows 10 and 11. The program is written in Rust, ffmpeg does
 ## What it does
 
 - Waits next to the clock and starts capturing when it sees a game. It can also capture the whole screen all the time.
-- Saves clips from 5 seconds to 5 minutes, with up to five keys for different lengths.
+- Saves clips from 5 seconds to 5 minutes, with up to five keys or mouse buttons for different lengths.
 - Makes long recordings and screenshots.
 - Records at up to 144 FPS in H.264 or HEVC. The graphics card does the work (NVIDIA, AMD or Intel, but only NVIDIA has been tried so far), or the processor when the card cannot.
 - Puts sound on separate tracks: everything together, the computer, the microphone and Discord.

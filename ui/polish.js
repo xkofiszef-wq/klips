@@ -62,7 +62,8 @@ const POLISH = {
 	'Missing a game?': 'Brakuje gry?', 'Klips finds most games on its own. Start the program and add it here.': 'Klips sam znajduje większość gier. Włącz program i dodaj go tutaj.',
 	'Add a program': 'Dodaj program', 'Your games': 'Twoje gry', 'Now playing: {0}': 'Teraz gra: {0}', 'Not a game? Klips will leave it alone.': 'To nie gra? Klips da jej spokój.',
 	'Not a game': 'To nie gra', 'Left alone': 'Pomijane', 'Another clip key': 'Kolejny klawisz klipu', 'Clip key': 'Klawisz klipu',
-	'Each key can save a different length.': 'Każdy klawisz może zapisywać inną długość.', 'Clip length': 'Długość klipu', 'Add a clip key': 'Dodaj klawisz klipu',
+	'Each key can save a different length. Mouse buttons work too.': 'Każdy klawisz może zapisywać inną długość. Przyciski myszki też działają.',
+	'Mouse {0}': 'Mysz {0}', 'Whole screen: {0}': 'Cały ekran: {0}', 'Clip length': 'Długość klipu', 'Add a clip key': 'Dodaj klawisz klipu',
 	'Record key': 'Klawisz nagrywania', 'Starts a long recording, then stops it.': 'Zaczyna długie nagranie, a potem je kończy.', 'Screenshot key': 'Klawisz zrzutu',
 
 	'Quality': 'Jakość', 'Preset': 'Gotowe zestawy', 'Low': 'Niska', 'Standard': 'Zwykła', 'High': 'Wysoka', '{0} a clip': '{0} na klip',
