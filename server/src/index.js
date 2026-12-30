@@ -21,9 +21,9 @@ function person(request, env) {
 }
 // Without DAYS nothing is old, so a lost setting never deletes clips.
 const old = (file, env) => env.DAYS > 0 && Date.now() - file.uploaded > env.DAYS * 864e5;
-/** Removes what is too old and says how many bytes are left, in total and from one person. */
+/** Removes what is too old and says how many bytes are left, in total and from one person, and how many clips that person has. */
 async function tidy(env, from) {
-	let all = 0, theirs = 0, cursor;
+	let all = 0, theirs = 0, clips = 0, cursor;
 	do {
 		const page = await env.CLIPS.list({ cursor, include: ['customMetadata'] });
 		const gone = page.objects.filter(file => old(file, env));
@@ -31,11 +31,24 @@ async function tidy(env, from) {
 		for (const file of page.objects) {
 			if (gone.includes(file)) continue;
 			all += file.size;
-			if (from && file.customMetadata?.from === from) theirs += file.size;
+			if (from && file.customMetadata?.from === from) theirs += file.size, clips++;
 		}
 		cursor = page.truncated ? page.cursor : undefined;
 	} while (cursor);
-	return { all, theirs };
+	return { all, theirs, clips };
+}
+/** Nobody gets more than a quarter of what the others left, so a few people cannot fill the server. */
+function full({ all, theirs, clips }, env) {
+	const room = env.LIMIT_GB * 1e9 - all;
+	if (room < 0) return text(507, 'The server is full.');
+	if (clips > env.PERSON_CLIPS || theirs > Math.min(env.PERSON_GB * 1e9, (room + theirs) / 4)) return text(429, 'Too many links from one person.');
+}
+let asked = new Map(), since = 0;
+/** shortcut: every machine of Cloudflare counts alone and forgets, use its rate limiting rules once Klips has its own domain. */
+function tooOften(from) {
+	if (Date.now() - since > 6e5) [asked, since] = [new Map(), Date.now()];
+	asked.set(from, (asked.get(from) ?? 0) + 1);
+	return asked.get(from) > 100;
 }
 const number = (request, name) => Math.min(8192, Math.max(1, Number.parseInt(request.headers.get(name)) || 1));
 
@@ -62,16 +75,22 @@ function card(link, raw, title, about) {
 	return JSON.stringify({ component }).replaceAll('<', '\\u003c');
 }
 
-async function add(request, env, url, by) {
+async function add(request, env, url, by, from) {
 	const size = Number(request.headers.get('content-length'));
 	if (!size || !request.body) return text(411, 'The size is missing.');
-	// shortcut: clips sent in the same second do not see each other, count in a Durable Object when that gets used against us.
-	const from = await person(request, env), { all, theirs } = await tidy(env, from);
-	if (all + size > env.LIMIT_GB * 1e9) return text(507, 'The server is full.');
-	if (theirs + size > env.PERSON_GB * 1e9) return text(429, 'Too many links from one person.');
+	const { all, theirs, clips } = await tidy(env, from), before = full({ all: all + size, theirs: theirs + size, clips: clips + 1 }, env);
+	if (before) return before;
 	const id = [...crypto.getRandomValues(new Uint8Array(12))].map(n => 'abcdefghijkmnpqrstuvwxyz23456789'[n % 32]).join('');
 	const clip = { by, from, title: words(request, 'x-title', 80) || 'Clip', game: words(request, 'x-game', 40), player: words(request, 'x-player', 32), width: `${number(request, 'x-width')}`, height: `${number(request, 'x-height')}` };
-	await env.CLIPS.put(`${id}.mp4`, request.body, { customMetadata: clip });
+	const file = `${id}.mp4`;
+	await env.CLIPS.put(file, request.body, { customMetadata: clip });
+	const start = await env.CLIPS.get(file, { range: { offset: 4, length: 4 } });
+	// Clips sent in the same second see each other only now.
+	const after = await start?.text() === 'ftyp' ? full(await tidy(env, from), env) : text(415, 'This is not a video.');
+	if (after) {
+		await env.CLIPS.delete(file);
+		return after;
+	}
 	return text(201, place(url, clip, id));
 }
 const HEADERS = { 'content-type': 'text/html; charset=utf-8', vary: 'accept-language', 'content-security-policy': "default-src 'none'; style-src 'self'; font-src 'self'; media-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'" };
@@ -156,9 +175,11 @@ export default {
 			if (!id) return url.pathname.startsWith('/games') ? Response.redirect(`${url.origin}/`, 302) : gone(speaksPolish(request));
 			return type ? send(request, env, `${id}.${type}`, type) : show(request, env, url, id);
 		}
-		const by = await owner(request);
+		if (env.MOVED) return text(410, 'Get the newest Klips.');
+		const by = await owner(request), from = await person(request, env);
 		if (!env.KEY || !by) return text(403, 'Wrong key.');
-		if (method === 'PUT' && url.pathname === '/new') return add(request, env, url, by);
+		if (tooOften(from)) return text(429, 'Too many requests.');
+		if (method === 'PUT' && url.pathname === '/new') return add(request, env, url, by, from);
 		if (!id) return text(400, 'Klips does not know this request.');
 		const clip = await env.CLIPS.head(`${id}.mp4`);
 		if (!clip) return method === 'DELETE' ? text(200, 'ok') : text(404, 'This clip is gone.');

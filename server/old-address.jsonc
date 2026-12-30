@@ -5,6 +5,6 @@
 	"main": "src/index.js",
 	"compatibility_date": "2026-12-01",
 	"r2_buckets": [{ "binding": "CLIPS", "bucket_name": "klips" }],
-	"vars": { "LIMIT_GB": "9", "PERSON_GB": "2", "DAYS": "3", "MOVED": "https://klips-gg.pages.dev" },
+	"vars": { "DAYS": "3", "MOVED": "https://klips-gg.pages.dev" },
 	"triggers": { "crons": ["0 4 * * *"] }
 }
